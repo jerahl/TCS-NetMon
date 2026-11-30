@@ -34,7 +34,7 @@ NetMon also owns **alerting** (rules → dedupe → maintenance windows → SMTP
 **In scope (v1):** unified device registry; current-state store + state-transition event log; the **snapshot/inventory cache layer** (spec 10 — row-shaped inventory tables + `snapshot_cache`, replace-on-refresh, collectors are the only writers, pages never poll a source at render time); the full ZCD page-parity set (spec 11 §4); alert engine with email notifications; site map; collector self-health monitoring.
 
 **Explicitly OUT of scope (do not build, even if it seems easy):**
-- Server monitoring (Nutanix, iDRAC, Linux/Windows agents, BIND) — Zabbix keeps this. The ZCD Servers page is **retired**, not ported (spec 11 D2); nav deep-links to Zabbix.
+- Server monitoring (Nutanix, iDRAC, Linux/Windows agents, BIND) — Zabbix keeps this. The ZCD Servers page is **retired**, not ported (spec 11 D2); nav deep-links to Zabbix. **One carve-out (owner, 2026-11-30, spec 27):** read-only Redfish hardware health from the iDRAC9 of the *Milestone recording servers only* (`collectors/idrac.py`, `server_hardware`, dimension `hardware`, `[idrac]` default-off). It does not widen to other servers.
 - The ZCD Zabbix Status page (replaced by a **NetMon Status** page over `collector_health` + supervisor stats) and the Cortex XDR mock page (dropped — spec 11 D8).
 - FortiGate — **deferred** to post-parity phase 11.x (spec 11 D1); nav deep-links to Zabbix meanwhile.
 - Long-term metric time-series / graphs — source platforms retain their own history. NetMon's history is the `state_events` transition log, plus (D3 **approved 2026-07-15, built as Phase 10.6**) one **bounded 24h ring-buffer** table (`state_samples`, auto-pruned) to power the ZCD-parity charts. Nothing beyond that window, ever.
@@ -112,6 +112,8 @@ netmon/
 **Snapshot/inventory cache (spec 10 §3, planned):** `switch_ports`, `fdb_entries`, `lldp_neighbors`, `switch_vlans`, `stack_members`; `ap_details`, `ap_radios`, `wireless_clients`, `ssids`; `pf_nodes`; `cameras`, `recording_servers`, `trunks`, `extensions`; `config_backups`; generic `snapshot_cache` (key→JSON payload). Replace-on-refresh, `updated_at` on every row, no history. Counters store previous raw values in-row so rates are computed at write time — current rate is state, not history.
 
 **DDI (spec 21, migration `031`) — the one source with no scheduled collector.** Lookups are user-initiated (`/api/ddi/resolve`), which is the rConfig-diff / camera-proxy pattern, not a render-loop call. Tables: `ddi_addresses` (IP PK; MAC, DNS name, lease/reservation, `mac_origin`) + `ddi_scopes` (DHCP scope utilization → stored severity). Replace-on-refresh, no history. `ddi_addresses.mac` is intentionally **non-unique** — one MAC holds several addresses — so joins to it must pick one row deliberately (see `netmon/api/switches.py::_DDI_ONE_IP`).
+
+**Recorder hardware (spec 27, migration `044`, built 2026-11-30).** `server_hardware` (one row per recording server matched to its iDRAC by reported HostName; descriptive facts + `detail` JSON) and the `hardware` dimension (fifth ENUM member after `reachability` — device_state, state_events, alert_rules, `schemas.Dimension`). The SEL is shown, never alerted on.
 
 **Bounded history (D3 approved; built Phase 10.6):** one `state_samples` ring-buffer table (migration `019`; `(series, ts) → value`), hard 24h retention, auto-pruned by the `netmon.history` sampler — nothing else stores series.
 

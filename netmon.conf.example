@@ -336,6 +336,20 @@ interval_s = 600
 # Backups older than this are 'stale' (default 7 days).
 stale_after_s = 604800
 
+[idrac]
+# Dell iDRAC9 hardware health for the Milestone recording servers ONLY
+# (docs/spec/27-idrac-dvr-health.md). Redfish GETs with a read-only iDRAC user.
+# Each address is matched to its recorder by the hostname the iDRAC reports.
+enabled = false
+# hosts = 10.132.0.7, 10.x.x.x
+# user = REPLACE_WITH_READONLY_IDRAC_USER
+# pass = REPLACE_WITH_IDRAC_PASSWORD
+# iDRACs ship self-signed certificates.
+verify_ssl = false
+interval_s = 600
+timeout_s = 20
+concurrency = 4
+
 [micetro]
 # Micetro (BlueCat / Men&Mice) DDI — DNS/DHCP/IPAM. See
 # docs/spec/21-micetro-ddi.md.
