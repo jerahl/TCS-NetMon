@@ -1,0 +1,507 @@
+{
+ "system": {
+  "HostName": "TST-BCD-DVR.example.internal",
+  "SKU": "TSTTAG1",
+  "Model": " ",
+  "BiosVersion": "2.11.2",
+  "PowerState": "On",
+  "Status": {
+   "Health": "OK",
+   "HealthRollup": "OK",
+   "State": "Enabled"
+  },
+  "ProcessorSummary": {
+   "Count": 2,
+   "Model": "Intel(R) Xeon(R) Silver 4210 CPU @ 2.20GHz",
+   "Status": {
+    "Health": "OK",
+    "HealthRollup": "OK",
+    "State": "Enabled"
+   }
+  },
+  "MemorySummary": {
+   "TotalSystemMemoryGiB": 32,
+   "Status": {
+    "Health": "OK",
+    "HealthRollup": "OK",
+    "State": "Enabled"
+   }
+  },
+  "Oem": {
+   "Dell": {
+    "DellSystem": {
+     "SystemGeneration": "14G Monolithic",
+     "ChassisSystemHeightUnit": 2,
+     "SystemID": 1847
+    }
+   }
+  }
+ },
+ "manager": {
+  "FirmwareVersion": "7.00.00.185"
+ },
+ "storage": [
+  {
+   "controller": {
+    "Id": "RAID.Integrated.1-1",
+    "Status": {
+     "Health": "OK",
+     "HealthRollup": "OK",
+     "State": "Enabled"
+    }
+   },
+   "drives": [
+    {
+     "Id": "Disk.Bay.0:Enclosure.Internal.0-1:RAID.Integrated.1-1",
+     "Name": "Physical Disk 0:1:0",
+     "Model": "HGST HUH721212AL",
+     "SerialNumber": "SN000",
+     "CapacityBytes": 11999601754112,
+     "MediaType": "HDD",
+     "Status": {
+      "Health": "OK",
+      "HealthRollup": "OK",
+      "State": "Enabled"
+     },
+     "FailurePredicted": false,
+     "PredictedMediaLifeLeftPercent": null
+    },
+    {
+     "Id": "Disk.Bay.1:Enclosure.Internal.0-1:RAID.Integrated.1-1",
+     "Name": "Physical Disk 0:1:1",
+     "Model": "HGST HUH721212AL",
+     "SerialNumber": "SN001",
+     "CapacityBytes": 11999601754112,
+     "MediaType": "HDD",
+     "Status": {
+      "Health": "OK",
+      "HealthRollup": "OK",
+      "State": "Enabled"
+     },
+     "FailurePredicted": false,
+     "PredictedMediaLifeLeftPercent": null
+    },
+    {
+     "Id": "Disk.Bay.2:Enclosure.Internal.0-1:RAID.Integrated.1-1",
+     "Name": "Physical Disk 0:1:2",
+     "Model": "HGST HUH721212AL",
+     "SerialNumber": "SN002",
+     "CapacityBytes": 11999601754112,
+     "MediaType": "HDD",
+     "Status": {
+      "Health": "OK",
+      "HealthRollup": "OK",
+      "State": "Enabled"
+     },
+     "FailurePredicted": false,
+     "PredictedMediaLifeLeftPercent": null
+    },
+    {
+     "Id": "Disk.Bay.3:Enclosure.Internal.0-1:RAID.Integrated.1-1",
+     "Name": "Physical Disk 0:1:3",
+     "Model": "HGST HUH721212AL",
+     "SerialNumber": "SN003",
+     "CapacityBytes": 11999601754112,
+     "MediaType": "HDD",
+     "Status": {
+      "Health": "OK",
+      "HealthRollup": "OK",
+      "State": "Enabled"
+     },
+     "FailurePredicted": false,
+     "PredictedMediaLifeLeftPercent": null
+    },
+    {
+     "Id": "Disk.Bay.4:Enclosure.Internal.0-1:RAID.Integrated.1-1",
+     "Name": "Physical Disk 0:1:4",
+     "Model": "HGST HUH721212AL",
+     "SerialNumber": "SN004",
+     "CapacityBytes": 11999601754112,
+     "MediaType": "HDD",
+     "Status": {
+      "Health": "OK",
+      "HealthRollup": "OK",
+      "State": "Enabled"
+     },
+     "FailurePredicted": false,
+     "PredictedMediaLifeLeftPercent": null
+    },
+    {
+     "Id": "Disk.Bay.5:Enclosure.Internal.0-1:RAID.Integrated.1-1",
+     "Name": "Physical Disk 0:1:5",
+     "Model": "HGST HUH721212AL",
+     "SerialNumber": "SN005",
+     "CapacityBytes": 11999601754112,
+     "MediaType": "HDD",
+     "Status": {
+      "Health": "OK",
+      "HealthRollup": "OK",
+      "State": "Enabled"
+     },
+     "FailurePredicted": false,
+     "PredictedMediaLifeLeftPercent": null
+    },
+    {
+     "Id": "Disk.Bay.6:Enclosure.Internal.0-1:RAID.Integrated.1-1",
+     "Name": "Physical Disk 0:1:6",
+     "Model": "HGST HUH721212AL",
+     "SerialNumber": "SN006",
+     "CapacityBytes": 11999601754112,
+     "MediaType": "HDD",
+     "Status": {
+      "Health": "OK",
+      "HealthRollup": "OK",
+      "State": "Enabled"
+     },
+     "FailurePredicted": false,
+     "PredictedMediaLifeLeftPercent": null
+    },
+    {
+     "Id": "Disk.Bay.7:Enclosure.Internal.0-1:RAID.Integrated.1-1",
+     "Name": "Physical Disk 0:1:7",
+     "Model": "HGST HUH721212AL",
+     "SerialNumber": "SN007",
+     "CapacityBytes": 11999601754112,
+     "MediaType": "HDD",
+     "Status": {
+      "Health": "OK",
+      "HealthRollup": "OK",
+      "State": "Enabled"
+     },
+     "FailurePredicted": false,
+     "PredictedMediaLifeLeftPercent": null
+    },
+    {
+     "Id": "Disk.Bay.8:Enclosure.Internal.0-1:RAID.Integrated.1-1",
+     "Name": "Physical Disk 0:1:8",
+     "Model": "HGST HUH721212AL",
+     "SerialNumber": "SN008",
+     "CapacityBytes": 11999601754112,
+     "MediaType": "HDD",
+     "Status": {
+      "Health": "OK",
+      "HealthRollup": "OK",
+      "State": "Enabled"
+     },
+     "FailurePredicted": false,
+     "PredictedMediaLifeLeftPercent": null
+    },
+    {
+     "Id": "Disk.Bay.9:Enclosure.Internal.0-1:RAID.Integrated.1-1",
+     "Name": "Physical Disk 0:1:9",
+     "Model": "HGST HUH721212AL",
+     "SerialNumber": "SN009",
+     "CapacityBytes": 11999601754112,
+     "MediaType": "HDD",
+     "Status": {
+      "Health": "OK",
+      "HealthRollup": "OK",
+      "State": "Enabled"
+     },
+     "FailurePredicted": false,
+     "PredictedMediaLifeLeftPercent": null
+    },
+    {
+     "Id": "Disk.Bay.10:Enclosure.Internal.0-1:RAID.Integrated.1-1",
+     "Name": "Physical Disk 0:1:10",
+     "Model": "HGST HUH721212AL",
+     "SerialNumber": "SN010",
+     "CapacityBytes": 11999601754112,
+     "MediaType": "HDD",
+     "Status": {
+      "Health": "OK",
+      "HealthRollup": "OK",
+      "State": "Enabled"
+     },
+     "FailurePredicted": false,
+     "PredictedMediaLifeLeftPercent": null
+    }
+   ],
+   "volumes": [
+    {
+     "Id": "Disk.Virtual.0:RAID.Integrated.1-1",
+     "Name": "Virtual Disk 0",
+     "RAIDType": "RAID6",
+     "VolumeType": null,
+     "CapacityBytes": 107996415787008,
+     "Status": {
+      "Health": "OK",
+      "HealthRollup": "OK",
+      "State": "Enabled"
+     }
+    }
+   ]
+  },
+  {
+   "controller": {
+    "Id": "AHCI.Embedded.2-1",
+    "Status": {
+     "Health": null,
+     "HealthRollup": null,
+     "State": "Enabled"
+    }
+   },
+   "drives": [],
+   "volumes": []
+  },
+  {
+   "controller": {
+    "Id": "AHCI.Slot.1-1",
+    "Status": {
+     "Health": "OK",
+     "HealthRollup": "OK",
+     "State": "Enabled"
+    }
+   },
+   "drives": [
+    {
+     "Id": "Disk.Direct.0-0:AHCI.Slot.1-1",
+     "Name": "SSD 0",
+     "Model": "MTFDDAV240TDU",
+     "SerialNumber": "SN200",
+     "CapacityBytes": 240057409536,
+     "MediaType": "SSD",
+     "Status": {
+      "Health": "OK",
+      "HealthRollup": "OK",
+      "State": "Enabled"
+     },
+     "FailurePredicted": false,
+     "PredictedMediaLifeLeftPercent": 98
+    },
+    {
+     "Id": "Disk.Direct.1-1:AHCI.Slot.1-1",
+     "Name": "SSD 1",
+     "Model": "MTFDDAV240TDU",
+     "SerialNumber": "SN201",
+     "CapacityBytes": 240057409536,
+     "MediaType": "SSD",
+     "Status": {
+      "Health": "OK",
+      "HealthRollup": "OK",
+      "State": "Enabled"
+     },
+     "FailurePredicted": false,
+     "PredictedMediaLifeLeftPercent": 97
+    }
+   ],
+   "volumes": [
+    {
+     "Id": "Disk.Virtual.0:AHCI.Slot.1-1",
+     "Name": "New_VD",
+     "RAIDType": "RAID1",
+     "VolumeType": "Mirrored",
+     "CapacityBytes": 239990276096,
+     "Status": {
+      "Health": "OK",
+      "HealthRollup": "OK",
+      "State": "Enabled"
+     }
+    }
+   ]
+  },
+  {
+   "controller": {
+    "Id": "AHCI.Embedded.1-1",
+    "Status": {
+     "Health": null,
+     "HealthRollup": null,
+     "State": "Enabled"
+    }
+   },
+   "drives": [],
+   "volumes": []
+  },
+  {
+   "controller": {
+    "Id": "PCIeSSD.Slot.2-C",
+    "Status": {
+     "Health": "OK",
+     "HealthRollup": "OK",
+     "State": "Enabled"
+    }
+   },
+   "drives": [
+    {
+     "Id": "PCIeSSD.Slot.2-1",
+     "Name": "PCIe SSD in Slot 2 Disk 1",
+     "Model": "Dell Ent NVMe AGN MU AIC 1.6TB",
+     "SerialNumber": "SN400",
+     "CapacityBytes": 1600321314816,
+     "MediaType": "SSD",
+     "Status": {
+      "Health": "OK",
+      "HealthRollup": "OK",
+      "State": "Enabled"
+     },
+     "FailurePredicted": false,
+     "PredictedMediaLifeLeftPercent": 100
+    }
+   ],
+   "volumes": [
+    {
+     "Id": "PCIeSSD.Slot.2-1",
+     "Name": "PCIe SSD in Slot 2 Disk 1",
+     "RAIDType": null,
+     "VolumeType": "RawDevice",
+     "CapacityBytes": 1600321314816,
+     "Status": {
+      "Health": "OK",
+      "HealthRollup": "OK",
+      "State": "Enabled"
+     }
+    }
+   ]
+  }
+ ],
+ "power": {
+  "PowerSupplies": [
+   {
+    "Name": "PS1 Status",
+    "Status": {
+     "Health": "OK",
+     "State": "Enabled"
+    },
+    "PowerOutputWatts": 124.75
+   },
+   {
+    "Name": "PS2 Status",
+    "Status": {
+     "Health": "OK",
+     "State": "Enabled"
+    },
+    "PowerOutputWatts": 98.75
+   }
+  ],
+  "PowerControl": [
+   {
+    "PowerConsumedWatts": 255
+   }
+  ]
+ },
+ "thermal": {
+  "Fans": [
+   {
+    "Name": "System Board Fan1",
+    "Status": {
+     "Health": "OK",
+     "State": "Enabled"
+    },
+    "Reading": 6720
+   },
+   {
+    "Name": "System Board Fan2",
+    "Status": {
+     "Health": "OK",
+     "State": "Enabled"
+    },
+    "Reading": 6720
+   },
+   {
+    "Name": "System Board Fan3",
+    "Status": {
+     "Health": "OK",
+     "State": "Enabled"
+    },
+    "Reading": 6720
+   },
+   {
+    "Name": "System Board Fan4",
+    "Status": {
+     "Health": "OK",
+     "State": "Enabled"
+    },
+    "Reading": 6720
+   },
+   {
+    "Name": "System Board Fan5",
+    "Status": {
+     "Health": "OK",
+     "State": "Enabled"
+    },
+    "Reading": 6720
+   },
+   {
+    "Name": "System Board Fan6",
+    "Status": {
+     "Health": "OK",
+     "State": "Enabled"
+    },
+    "Reading": 6720
+   }
+  ],
+  "Temperatures": [
+   {
+    "Name": "CPU1 Temp",
+    "Status": {
+     "Health": "OK",
+     "State": "Enabled"
+    },
+    "ReadingCelsius": 47
+   },
+   {
+    "Name": "CPU2 Temp",
+    "Status": {
+     "Health": "OK",
+     "State": "Enabled"
+    },
+    "ReadingCelsius": 46
+   },
+   {
+    "Name": "System Board Inlet Temp",
+    "Status": {
+     "Health": "OK",
+     "State": "Enabled"
+    },
+    "ReadingCelsius": 24
+   },
+   {
+    "Name": "System Board Exhaust Temp",
+    "Status": {
+     "Health": "OK",
+     "State": "Enabled"
+    },
+    "ReadingCelsius": 36
+   }
+  ]
+ },
+ "sel": {
+  "Members": [
+   {
+    "Created": "2025-09-15T13:55:07-05:00",
+    "Severity": "Critical",
+    "Message": "The system board Pfault fail-safe voltage is outside of range."
+   },
+   {
+    "Created": "2021-07-29T11:18:02-05:00",
+    "Severity": "Critical",
+    "Message": "The chassis is open while the power is off."
+   },
+   {
+    "Created": "2026-11-30T09:57:19-06:00",
+    "Severity": "OK",
+    "Message": "OEM software event."
+   },
+   {
+    "Created": "2026-11-30T09:57:19-06:00",
+    "Severity": "OK",
+    "Message": "C: boot completed."
+   },
+   {
+    "Created": "2026-11-30T08:04:12-06:00",
+    "Severity": "OK",
+    "Message": "OEM software event."
+   },
+   {
+    "Created": "2026-11-30T08:04:12-06:00",
+    "Severity": "OK",
+    "Message": "An OS graceful shut-down occurred."
+   },
+   {
+    "Created": "2026-11-29T16:12:55-06:00",
+    "Severity": "OK",
+    "Message": "OEM software event."
+   }
+  ]
+ }
+}

@@ -40,6 +40,8 @@ from netmon.collectors.ess_live import EssLive
 from netmon.collectors.milestone import MilestoneCollector, MilestoneError
 from netmon.collectors.packetfence import PfCollector
 from netmon.collectors.pf_client import PfError
+from netmon.collectors.idrac import IdracCollector
+from netmon.collectors.idrac_client import IdracError
 from netmon.collectors.rconfig import RConfigCollector
 from netmon.collectors.rconfig_client import RConfigError
 from netmon.collectors.threecx import ThreeCxCollector
@@ -186,6 +188,17 @@ def register_tasks(app: FastAPI, cfg: Config, engine) -> None:
         else:
             supervisor.register("rconfig", rc.run_guarded, interval_s=rc.interval_s, timeout_s=rc.timeout_s)
             log.info("rConfig collector enabled: %ss", rc.interval_s)
+
+    # Recorder hardware via iDRAC Redfish (spec 27) — the DVRs only, a narrow
+    # carve-out from "servers stay in Zabbix". Default off.
+    if cfg.source_enabled("idrac"):
+        try:
+            idr = IdracCollector.from_config(engine, cfg)
+        except IdracError as exc:
+            log.error("iDRAC collector not started: %s", exc)
+        else:
+            supervisor.register("idrac", idr.run_guarded, interval_s=idr.interval_s, timeout_s=idr.timeout_s)
+            log.info("iDRAC collector enabled: %d host(s), %ss", len(idr.hosts), idr.interval_s)
 
     # Micetro is deliberately NOT registered here (owner, 2026-09-09; spec 21
     # §7b). It is the only source with no scheduled task: mirroring the address

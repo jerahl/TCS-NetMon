@@ -351,6 +351,34 @@ Ported from `reference/lib/RConfigClient.php`.
 
 Both are standalone-runnable (`python -m netmon.collectors.threecx|rconfig`).
 
+## iDRAC (`idrac.py`, `idrac_client.py`) — recorder hardware (spec 27)
+
+The one server-hardware collector, and deliberately narrow: the Dell iDRAC9 of
+the **Milestone recording servers only** (owner carve-out, 2026-11-30). Every
+other server stays in Zabbix.
+
+- **Auth:** HTTP Basic with a **read-only** iDRAC account. GET only. iDRACs ship
+  self-signed certs, so `verify_ssl` defaults false.
+- **Endpoints (Redfish):** `Systems/System.Embedded.1`, `Managers/iDRAC.Embedded.1`,
+  `Systems/…/Storage` (+ each drive, + `Volumes`) with `$expand=*($levels=1)` and a
+  per-member fallback, `Chassis/System.Embedded.1/Power` and `/Thermal`,
+  `Managers/…/LogServices/Sel/Entries`. About 25 GETs per recorder (one per drive).
+- **Matching:** the iDRAC's reported `HostName` → `recording_servers.hostname` /
+  `devices.name` (full, then a unique short name). No match → listed under
+  `unmatched` in `snapshot_cache['idrac.overview']`, never guessed.
+- **Writes:** `server_hardware` (facts + `detail` JSON) and `device_state`
+  dimension `hardware` = `ok` / `degraded` / `critical`. A dead iDRAC marks its
+  last-matched recorder `blind` and leaves the old row visible, aging. All iDRACs
+  failing raises, so `collector_health` shows it.
+- **Verdict:** worst of system rollup, CPU, memory, controllers, drives
+  (`FailurePredicted` → at least degraded), volumes, PSUs, fans and temperatures.
+  Power not `On` → critical. The **SEL is shown, never alerted on**.
+- **Payloads:** identical on iDRAC 4.40 and 7.00 (validated 2026-11-30). BCD-built
+  recorders blank `Model`, so it falls back to `Oem.Dell.DellSystem` (generation,
+  height, SystemID).
+- **Config:** `[idrac] enabled, hosts, user, pass, verify_ssl, interval_s (600),
+  timeout_s (20), concurrency (4)`. Standalone: `python -m netmon.collectors.idrac --once`.
+
 ## Micetro (`micetro.py`, `micetro_client.py`) — DDI: DNS / DHCP / IPAM
 
 New in spec 21 (`docs/spec/21-micetro-ddi.md`) — no ZCD ancestor; this is a

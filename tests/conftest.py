@@ -737,6 +737,20 @@ AUTOMATION_DDL_SQLITE = (
 )
 
 
+SERVER_HARDWARE_DDL_SQLITE = """
+CREATE TABLE server_hardware (
+    device_id INTEGER PRIMARY KEY,
+    idrac_host TEXT NOT NULL UNIQUE,
+    reported_hostname TEXT, service_tag TEXT, model TEXT, bios_version TEXT,
+    idrac_firmware TEXT, power_state TEXT, verdict TEXT, system_health TEXT,
+    storage_health TEXT, drives_total INTEGER, drives_bad INTEGER,
+    drives_predicted INTEGER, volumes_bad INTEGER, psus_bad INTEGER,
+    fans_bad INTEGER, temps_bad INTEGER, inlet_temp_c REAL, power_watts REAL,
+    detail TEXT, updated_at TIMESTAMP
+)
+"""
+
+
 def create_core_tables(engine) -> None:
     """Create the tables the poller / collectors / engine / API touch (SQLite)."""
     from sqlalchemy import text
@@ -769,6 +783,7 @@ def create_core_tables(engine) -> None:
             DDI_ADDRESSES_DDL_SQLITE,
             DDI_SCOPES_DDL_SQLITE,
             RECORDING_SERVERS_DDL_SQLITE,
+            SERVER_HARDWARE_DDL_SQLITE,
             CAMERAS_DDL_SQLITE,
             CAMERA_GROUPS_DDL_SQLITE,
             CAMERA_GROUP_MEMBERS_DDL_SQLITE,

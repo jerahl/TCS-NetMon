@@ -44,6 +44,7 @@ SECTION_LABELS = {
     "milestone": "Milestone XProtect",
     "threecx": "3CX",
     "rconfig": "rConfig",
+    "idrac": "Dell iDRAC (recorders)",
 }
 
 
@@ -238,6 +239,19 @@ REGISTRY: list[SettingDef] = [
     _d("rconfig.verify_ssl", "bool", True, "Verify TLS certificate"),
     _d("rconfig.interval_s", "int", 600, "Poll interval (s)", min=60),
     _d("rconfig.stale_after_s", "int", 604800, "Backup stale after (s)", min=3600),
+
+    # Recorder hardware (spec 27). Restart: the host list and client are built
+    # once at startup, like every other collector.
+    _d("idrac.enabled", "bool", False, "Enable iDRAC collector (recorders only)", restart=True),
+    _d("idrac.hosts", "str", "", "iDRAC addresses",
+       "Comma or space separated. Each is matched to its recording server by the "
+       "hostname the iDRAC reports.", restart=True),
+    _d("idrac.user", "str", "", "Read-only iDRAC user", restart=True),
+    _d("idrac.pass", "secret", "", "iDRAC password", "Write-only.", restart=True),
+    _d("idrac.verify_ssl", "bool", False, "Verify TLS certificate",
+       "iDRACs ship self-signed certificates.", restart=True),
+    _d("idrac.interval_s", "int", 600, "Poll interval (s)", min=120, restart=True),
+    _d("idrac.concurrency", "int", 4, "iDRACs polled at once", min=1, restart=True),
 ]
 
 BY_KEY: dict[str, SettingDef] = {d.key: d for d in REGISTRY}
