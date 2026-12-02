@@ -321,3 +321,56 @@ def test_a_connect_snapshot_is_not_counted_as_stream_traffic(tmp_path):
     asyncio.run(live.handle_frame(_frame(_event("guid-1", COMM_ERROR))))
     assert live.events == 1
     assert live.seen["CommunicationError"] == 1
+
+
+# ── narrowed subscription + idle probe (2026-12-02) ─────────────────────────
+
+def test_live_subscription_asks_only_for_camera_communication(tmp_path):
+    url = f"sqlite:///{tmp_path/'n.db'}"
+    _seed(url)
+    live = _live(url)
+    f = asyncio.run(live.ess.filters())
+    assert f == [{"modifier": "include", "resourceTypes": ["cameras"], "sourceIds": ["*"],
+                  "eventTypes": sorted([COMM_STARTED, COMM_ERROR])}]
+
+
+def test_live_subscription_can_be_widened_back(tmp_path):
+    url = f"sqlite:///{tmp_path/'w.db'}"
+    _seed(url)
+    live = _live(url, narrow=False)
+    assert asyncio.run(live.ess.filters())[0]["eventTypes"] == ["*"]
+
+
+def test_idle_probe_applies_the_getstate_reply_as_a_repair(tmp_path):
+    """The probe's reply is current state: a camera that went down while the
+    stream was quiet (or whose event was lost) is corrected by it."""
+    url = f"sqlite:///{tmp_path/'p.db'}"
+    _seed(url)
+    live = _live(url)
+
+    class Ess:
+        async def probe(self, conn):
+            return {"commandId": 9, "states": [_event("guid-2", COMM_ERROR),
+                                               _event("guid-1", MOTION_START)]}
+
+    live.ess = Ess()
+    asyncio.run(live._on_idle(object()))
+    row = _state_of(url, 2)
+    assert (row["value"], row["severity"]) == ("down", "crit")
+    assert _state_of(url, 1) is None            # motion is still ignored
+    assert live.events == 0                     # snapshot states are not stream traffic
+
+
+def test_a_failed_idle_probe_propagates_so_ws_reconnects(tmp_path):
+    url = f"sqlite:///{tmp_path/'f.db'}"
+    _seed(url)
+    live = _live(url)
+
+    class Ess:
+        async def probe(self, conn):
+            raise ConnectionError("gone")
+
+    live.ess = Ess()
+    import pytest
+    with pytest.raises(ConnectionError):
+        asyncio.run(live._on_idle(object()))

@@ -1806,3 +1806,45 @@ def test_no_stale_sweep_without_the_per_cycle_snapshot(tmp_path):
     _age_ess_row(engine, "CAM1", "up", minutes=600)
     asyncio.run(col.run_once())
     assert _state(engine, "source_status")["CAM1"]["value"] == "up"
+
+
+# ── narrowed ESS subscription (2026-12-02) ──────────────────────────────────
+
+def test_ess_wanted_covers_exactly_what_the_maps_read():
+    """Names from the live /eventTypes on 2026-12-02. The recorder predicate
+    must keep every group ESS_RS_COLUMNS reads — a blind narrowing would
+    silently drop recorder state — and nothing the cycle ignores."""
+    from netmon.collectors.milestone import ess_camera_wanted, ess_recorder_wanted
+    for n in ("CommunicationStarted", "CommunicationError", "CommunicationStopped"):
+        assert ess_camera_wanted(n)
+    for n in ("MotionStart", "RecordingStopped", "Live FPS Critical",
+              "CommunicationStartedHardware"):
+        assert not ess_camera_wanted(n)
+    for n in ("CommunicationStarted", "CommunicationErrorHardware", "CPU Usage Normal",
+              "Retention time Critical", "Service Available Critical"):
+        assert ess_recorder_wanted(n)
+    for n in ("GPU Decoding Undefined", "GPU Memory Undefined",
+              "DatabaseDeleteBeforeSetRetentionSizeEvent"):
+        assert not ess_recorder_wanted(n)
+
+
+@pytest.mark.parametrize("narrow", [True, False])
+def test_ess_snapshot_subscription_is_narrowed_unless_switched_off(tmp_path, narrow):
+    from netmon.collectors.milestone import ESS_WANTED
+    engine = _engine(tmp_path)
+    col = MilestoneCollector(engine, FakeMs(), ess_enabled=True, ess_narrow=narrow)
+    seen = {}
+
+    class Spy:
+        def __init__(self, client, **kw):
+            seen.update(kw)
+            raise TimeoutError()
+
+    import netmon.collectors.milestone as mod
+    original, mod.MilestoneEss = mod.MilestoneEss, Spy
+    try:
+        asyncio.run(col._ess_state())
+    finally:
+        mod.MilestoneEss = original
+    assert seen["wanted"] == (ESS_WANTED if narrow else None)
+    assert seen["resource_types"] == ("cameras", "recordingServers")

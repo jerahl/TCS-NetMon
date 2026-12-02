@@ -70,7 +70,7 @@ from netmon import db, health
 # rather than re-declared so the snapshot path and this one can never drift into
 # disagreeing about what "CommunicationStopped" means. `milestone` does not
 # import this module, so the dependency runs one way only.
-from netmon.collectors.milestone import ESS_COMMUNICATION
+from netmon.collectors.milestone import ESS_COMMUNICATION, ess_camera_wanted
 from netmon.collectors.milestone_client import MilestoneClient
 from netmon.collectors.ws import ResilientWebSocket
 from netmon.collectors.ws_milestone import MilestoneEss
@@ -87,7 +87,7 @@ class EssLive:
     def __init__(self, engine: Engine, client: MilestoneClient, *,
                  flush_s: float = 5.0, watchdog_s: float = 180.0,
                  registry_refresh_s: float = 300.0,
-                 open_timeout: float = 30.0) -> None:
+                 open_timeout: float = 30.0, narrow: bool = True) -> None:
         self.engine = engine
         self.client = client
         self.flush_s = max(1.0, flush_s)
@@ -95,7 +95,13 @@ class EssLive:
         self.registry_refresh_s = max(60.0, registry_refresh_s)
 
         self.ess = MilestoneEss(client, resource_types=("cameras",),
+                                wanted={"cameras": ess_camera_wanted} if narrow else None,
                                 open_timeout=open_timeout)
+        # Narrowed to camera Communication events, the stream is quiet for
+        # minutes at a time, so the watchdog no longer means "dead": it sends a
+        # getState on the open session (`_on_idle`) and reconnects only if that
+        # goes unanswered. The reply is applied like a connect snapshot, so a
+        # quiet stream is still re-confirmed every `watchdog_s`.
         # Only cameras. Recording-server state columns belong to the 120 s
         # cycle, which owns that row wholesale; subscribing to them here would
         # collect events this task then has nowhere safe to put.
@@ -138,6 +144,8 @@ class EssLive:
             # the same one against the same gateway, and a value that has to be
             # raised for the snapshot is already true for the stream.
             open_timeout=float(settings.get("ess_open_timeout") or 30.0),
+            narrow=str(settings.get("ess_narrow", "true")).strip().lower()
+            in ("1", "true", "yes", "on"),
         )
 
     async def run(self) -> None:
@@ -147,6 +155,7 @@ class EssLive:
             connect=self.ess.connect,
             handle=self.handle_frame,
             on_connect=self._on_connect,
+            on_idle=self._on_idle,
             watchdog_s=self.watchdog_s,
         )
         health.record_start(self.engine, HEALTH_NAME)
@@ -190,6 +199,18 @@ class EssLive:
                 staged += 1
         log.info("ess-live connected: %d state(s) in the snapshot, %d camera verdict(s) staged",
                  len(states), staged)
+        self._flush()
+
+    async def _on_idle(self, conn: Any) -> None:
+        """Quiet stream: prove the session is alive and re-apply current state.
+
+        Raises (via ``probe``) when the session is gone, which ws.py turns
+        into a reconnect — and a reconnect re-applies the full snapshot anyway.
+        """
+        reply = await self.ess.probe(conn)
+        for st in reply.get("states") or []:
+            self.snapshot_states += 1
+            self._stage(st, live=False)
         self._flush()
 
     async def _refresh_names(self) -> None:
@@ -319,6 +340,7 @@ class EssLive:
         return {
             "connected": bool(ws and ws.connected),
             "reconnects": ws.reconnects if ws else 0,
+            "idle_probes": ws.idle_probes if ws else 0,
             "frames": self.frames,
             "events": self.events,
             "applied": self.applied,
