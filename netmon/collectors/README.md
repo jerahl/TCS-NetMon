@@ -173,21 +173,26 @@ Ported from `reference/zabbix/milestone/*`.
     09:57:35.040). The session is then held 30s before `session discarded
     (timeout)` — the empirical answer to the resume-window question ZCD PR #43
     left open, and comfortably inside our 120s cadence.
-  - *Known rough edge:* the subscription is a wildcard over every source and
-    event type, so the Event Server begins pushing the ~200 events/s firehose
-    the moment it is added, and we close ~3s later having wanted only the
-    `getState` reply. Its log records the consequence after each of our cycles —
-    `Cannot send data on connection N. State of web socket is Closed.
-    System.ObjectDisposedException`, and occasionally the
-    `already one outstanding 'SendAsync' call` race. We close the socket
-    properly rather than dropping it, which is as far as this can be taken
-    without either (a) narrowing the filter, gated on the stategroup-coverage
-    audit — camera `Communication*` plus the four `ESS_RS_COLUMNS` groups all
-    ride on it, and a blind narrowing would silently drop recording-server
-    state — or (b) a fourth verb to drop the subscription before closing, which
-    `PERMITTED_COMMANDS` forbids by design (§4.1, D5) and which needs the
-    owner's sign-off. Turning `ess_enabled` off once `ess_live` is trusted
-    removes the whole interaction instead.
+  - *Narrowed subscription (2026-12-02, `ess_narrow`, default on):* the
+    subscription used to be a wildcard over every event type, so the Event
+    Server began pushing the ~190 events/s firehose the moment it was added and
+    we closed ~3s later having wanted only the `getState` reply. Its log
+    recorded `Cannot send data on connection N … ObjectDisposedException` after
+    each of our 720 cycles a day. It now carries one filter per resource type
+    listing only the event-type GUIDs whose names the cycle reads (camera
+    `ESS_COMMUNICATION`; recorder `ESS_RS_COLUMNS` prefixes), resolved from
+    `/eventTypes`. Measured live against co-milestone, same minute:
+
+    | | wildcard | narrowed |
+    |---|---|---|
+    | `getState` states | 9,227 (2.4 MB) | 2,619 (0.7 MB) |
+    | of which the cycle reads | 2,619 | 2,619 (identical) |
+    | events pushed in 30 s | 5,710 (~190/s) | 0 |
+
+    Still the same three verbs. If the names stop resolving (a Milestone
+    upgrade renames them) the handshake raises instead of subscribing to
+    nothing or falling back to everything. `ess` then shows as degraded.
+    `ess_narrow = false` restores the wildcard.
   - *Handshake ceiling:* `ess_open_timeout` (default 30s), because the
     `websockets` default of 10s is not always enough here. Week to 2026-09-17:
     1,230 `timed out during opening handshake` failures, 6% of cycles rising to
@@ -225,14 +230,20 @@ Ported from `reference/zabbix/milestone/*`.
   - *What is written:* only `Communication*` events, which move
     `source_status`. Motion and recording churn — 9,354 MotionStart and 2,406
     RecordingStarted in one 120 s sample — is counted and **dropped**: writing
-    it would bury `state_events` under an estate behaving normally.
+    it would bury `state_events` under an estate behaving normally. With
+    `ess_narrow` on (the default) the Event Server no longer sends it at all;
+    the drop path remains for the wildcard.
   - *Batching:* deltas are coalesced per camera and written once per
     `ess_live_flush_s` (default 5 s), never per event. A failed flush keeps its
     deltas for the next one, and a newer verdict always wins over a retried one.
-  - *Reconnect:* `ws.py`'s backoff, watchdog `ess_live_watchdog_s` (default
-    180 s — higher than ws.py's 60 s because overnight the motion traffic that
-    dominates the stream stops). Every reconnect re-applies the full `getState`
-    snapshot, so anything missed while down is repaired immediately.
+  - *Reconnect / liveness:* `ws.py`'s backoff and watchdog `ess_live_watchdog_s`
+    (default 180 s). Narrowed to camera Communication, the stream is quiet for
+    minutes at a time, so silence no longer means dead: when the watchdog fires
+    it sends `getState` on the open session (`on_idle`). An answer proves the
+    Event Server session is alive, not just the gateway's TCP socket, and is
+    applied as a repair. No answer means reconnect. Every reconnect re-applies
+    the full `getState` snapshot, so anything missed while down is repaired
+    immediately.
   - *Two writers, on purpose:* the 120 s snapshot keeps running. Both derive the
     same dimension from the same interface, `write_states` logs a transition
     only when a value actually moves, and the newer observation wins — so the
@@ -358,6 +369,34 @@ Ported from `reference/lib/RConfigClient.php`.
   stale_after_s`.
 
 Both are standalone-runnable (`python -m netmon.collectors.threecx|rconfig`).
+
+## iDRAC (`idrac.py`, `idrac_client.py`) — recorder hardware (spec 27)
+
+The one server-hardware collector, and deliberately narrow: the Dell iDRAC9 of
+the **Milestone recording servers only** (owner carve-out, 2026-11-30). Every
+other server stays in Zabbix.
+
+- **Auth:** HTTP Basic with a **read-only** iDRAC account. GET only. iDRACs ship
+  self-signed certs, so `verify_ssl` defaults false.
+- **Endpoints (Redfish):** `Systems/System.Embedded.1`, `Managers/iDRAC.Embedded.1`,
+  `Systems/…/Storage` (+ each drive, + `Volumes`) with `$expand=*($levels=1)` and a
+  per-member fallback, `Chassis/System.Embedded.1/Power` and `/Thermal`,
+  `Managers/…/LogServices/Sel/Entries`. About 25 GETs per recorder (one per drive).
+- **Matching:** the iDRAC's reported `HostName` → `recording_servers.hostname` /
+  `devices.name` (full, then a unique short name). No match → listed under
+  `unmatched` in `snapshot_cache['idrac.overview']`, never guessed.
+- **Writes:** `server_hardware` (facts + `detail` JSON) and `device_state`
+  dimension `hardware` = `ok` / `degraded` / `critical`. A dead iDRAC marks its
+  last-matched recorder `blind` and leaves the old row visible, aging. All iDRACs
+  failing raises, so `collector_health` shows it.
+- **Verdict:** worst of system rollup, CPU, memory, controllers, drives
+  (`FailurePredicted` → at least degraded), volumes, PSUs, fans and temperatures.
+  Power not `On` → critical. The **SEL is shown, never alerted on**.
+- **Payloads:** identical on iDRAC 4.40 and 7.00 (validated 2026-11-30). BCD-built
+  recorders blank `Model`, so it falls back to `Oem.Dell.DellSystem` (generation,
+  height, SystemID).
+- **Config:** `[idrac] enabled, hosts, user, pass, verify_ssl, interval_s (600),
+  timeout_s (20), concurrency (4)`. Standalone: `python -m netmon.collectors.idrac --once`.
 
 ## Micetro (`micetro.py`, `micetro_client.py`) — DDI: DNS / DHCP / IPAM
 

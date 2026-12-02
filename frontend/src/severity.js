@@ -45,6 +45,7 @@ const SOURCE_BADGE = {
   "3cx": "3CX",
   rconfig: "RCFG",
   rcfg: "RCFG",
+  idrac: "iDRAC",
   engine: "ENGINE",
 };
 

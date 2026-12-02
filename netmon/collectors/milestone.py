@@ -71,6 +71,27 @@ ESS_RS_COLUMNS = (
     ("Service Available", "service_state"),
 )
 
+# What the ESS subscription asks for, by event-type name (ws_milestone
+# resolves the GUIDs). Exactly what the two maps above read and nothing else:
+# the wildcard it replaces made the Event Server push ~190 events/s of motion,
+# recording and FPS churn into a socket we close ~3 s later, 720 times a day,
+# and its log recorded an ObjectDisposedException for each. Live 2026-12-02:
+# the narrowed getState returned the same 2,619 camera Communication and
+# recorder states as the wildcard's 9,227, and the stream went from ~190
+# events/s to none in 30 s. `ess_narrow = false` restores the wildcard.
+_RS_PREFIXES = tuple(prefix for prefix, _ in ESS_RS_COLUMNS)
+
+
+def ess_camera_wanted(name: str) -> bool:
+    return name in ESS_COMMUNICATION
+
+
+def ess_recorder_wanted(name: str) -> bool:
+    return name.startswith(_RS_PREFIXES)
+
+
+ESS_WANTED = {"cameras": ess_camera_wanted, "recordingServers": ess_recorder_wanted}
+
 log = logging.getLogger("netmon.collectors.milestone")
 
 
@@ -555,7 +576,8 @@ class MilestoneCollector(Collector):
                  ess_enabled: bool = True, blind_after_failures: int = 3,
                  identity_batch: int = 150, identity_concurrency: int = 6,
                  ess_open_timeout: float = 30.0, views_enabled: bool = True,
-                 views_interval_s: float = 900.0, ess_stale_after_s: float = 1800.0) -> None:
+                 views_interval_s: float = 900.0, ess_stale_after_s: float = 1800.0,
+                 ess_narrow: bool = True) -> None:
         super().__init__(engine)
         self.client = client
         # How long a camera's ESS verdict stays believable without being
@@ -576,6 +598,7 @@ class MilestoneCollector(Collector):
         # gateway's handshake latency is a property of the VMS, not of NetMon —
         # see MilestoneEss.open_timeout for the measurement that set the default.
         self.ess_open_timeout = ess_open_timeout
+        self.ess_narrow = ess_narrow
         # One WebSocket getState per cycle (~4 MB on this estate). Default on
         # because it replaces 2,659 stale `blind` rows with a real verdict;
         # disableable without a deploy, and failure is soft either way.
@@ -632,7 +655,9 @@ class MilestoneCollector(Collector):
                    views_enabled=str(s.get("views_enabled", "true")).strip().lower()
                    in ("1", "true", "yes", "on"),
                    views_interval_s=float(s.get("views_interval_s") or 900),
-                   ess_stale_after_s=float(s.get("ess_stale_after_s", 1800) or 0))
+                   ess_stale_after_s=float(s.get("ess_stale_after_s", 1800) or 0),
+                   ess_narrow=str(s.get("ess_narrow", "true")).strip().lower()
+                   in ("1", "true", "yes", "on"))
 
     def _by_milestone_id(self) -> dict[str, dict]:
         rows = db.fetch_all(
@@ -840,6 +865,7 @@ class MilestoneCollector(Collector):
         """
         try:
             ess = MilestoneEss(self.client, resource_types=("cameras", "recordingServers"),
+                               wanted=ESS_WANTED if self.ess_narrow else None,
                                open_timeout=self.ess_open_timeout)
             async with ess.connect() as conn:
                 await ess.handshake(conn)

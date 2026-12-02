@@ -1023,6 +1023,19 @@ const cases = [
      if (!text.includes("Smart Client")) throw new Error("no route to the locks that do exist");
    }],
 
+  // iDRAC hardware (spec 27). The one promise worth a check: a recorder with
+  // no iDRAC configured must not read as healthy, and blind must say blind.
+  ["HwState · no iDRAC is a dash, not OK", S.HwState, { value: null },
+   (html) => { if (html.includes("OK")) throw new Error("no iDRAC rendered as healthy"); }],
+  ["HwState · blind says blind", S.HwState, { value: "blind", drives: 14, bad: 0 },
+   (html) => { if (!html.includes("blind")) throw new Error("a dead iDRAC rendered as fine"); }],
+  ["HwState · a failed drive shows in the count", S.HwState,
+   { value: "critical", drives: 14, bad: 1, at: new Date().toISOString() },
+   (html) => {
+     const text = html.replace(/<!-- -->/g, "");
+     if (!text.includes("13/14")) throw new Error("drive count missing");
+   }],
+
   ["ServerMini · no metrics at all", S.ServerMini, {
     s: { device_id: 3, name: "TRAN-BCD-DVR", site: null, role: null, version: null,
          chans_total: null, storage_total_gb: null, retention_days: null, status: "blind" } }],

@@ -262,7 +262,7 @@ export function SurveillancePage({ query = {} }) {
                      }} />
       )}
       {tab === "sites" && <SitesTab sites={sites} context={context} />}
-      {tab === "servers" && <ServersTab rows={servers} />}
+      {tab === "servers" && <><ServersTab rows={servers} /><HardwareCard /></>}
       {tab === "storage" && <StorageTab summary={summary} context={context} />}
       {tab === "alarms" && (
         <AlarmsTab rows={alarms} onChanged={() => loadRef.current && loadRef.current()} />
@@ -813,7 +813,7 @@ export function ServersTab({ rows }) {
       {rows.length === 0 ? <div className="msg">No recording servers cached.</div> : (
         <table className="grid nvr-tbl">
           <thead><tr><th></th><th>Server</th><th>Site</th><th>Cameras</th><th>Recording</th>
-                     <th>Service</th><th>CPU</th><th>Retention state</th>
+                     <th>Service</th><th>CPU</th><th>Retention state</th><th>Hardware</th>
                      <th>Storage configured</th><th>Retention</th><th>Version</th></tr></thead>
           <tbody>
             {rows.map((s) => (
@@ -826,6 +826,9 @@ export function ServersTab({ rows }) {
                 <td><EssState value={s.service_state} at={s.states_at} /></td>
                 <td><EssState value={s.cpu_state} at={s.states_at} /></td>
                 <td><EssState value={s.retention_state} at={s.states_at} /></td>
+                <td><HwState value={s.hw_state} at={s.hw_updated_at || s.hw_state_at}
+                             drives={s.hw_drives_total} bad={s.hw_drives_bad}
+                             predicted={s.hw_drives_predicted} /></td>
                 <td className="cap-cell">
                   <span className="util-bar cfg" title={`${fmtGb(s.storage_total_gb)} configured`}>
                     <i style={{ width: `${maxGb > 0 && s.storage_total_gb
@@ -849,9 +852,113 @@ export function ServersTab({ rows }) {
         set is: on this estate half the recorders carry a
         <em> Service Available Critical</em> state months old, which reads far
         more like a state group that was never cleared than like an outage, so
-        none of these three raise alerts. Numeric CPU, memory, disk and RAID need
-        WinRM access to the recorders (OpenProject #111). Storage is the
+        none of these three raise alerts. Hardware is the iDRAC's own verdict
+        over drives, RAID, power supplies, fans and temperatures (spec 27); "—"
+        means no iDRAC is configured for that recorder, not that it is healthy.
+        Numeric CPU and memory load still need WinRM (OpenProject #111). Storage is the
         <em> configured</em> size; consumed space is not in the Config API.
+      </div>
+    </Card>
+  );
+}
+
+// iDRAC hardware verdict (spec 27). `blind` is the iDRAC not answering — its
+// last facts are still shown below, aged, never as healthy.
+const HW_TONE = { ok: "ok", degraded: "warn", critical: "err", blind: "warn" };
+export function HwState({ value, at, drives, bad, predicted }) {
+  if (!value) return <span className="dim" title="No iDRAC configured for this recorder">—</span>;
+  const age = ageOf(at);
+  const drv = drives ? `${drives - (bad || 0)}/${drives} drives OK`
+    + (predicted ? `, ${predicted} predicted to fail` : "") : "";
+  return (
+    <span className={"state-pill " + (HW_TONE[value] || "")}
+          title={[`iDRAC: ${value}`, drv, age ? `checked ${age} ago` : ""].filter(Boolean).join(" · ")}>
+      {value === "ok" ? "OK" : value}{drives ? <span className="dim"> · {drives - (bad || 0)}/{drives}</span> : null}
+    </span>
+  );
+}
+
+const SEV_TONE = { Critical: "err", Warning: "warn" };
+
+export function HardwareCard() {
+  const [data, setData] = React.useState(null);
+  const [err, setErr] = React.useState(null);
+  React.useEffect(() => {
+    let live = true;
+    const load = () => getJSON("/api/surveillance/hardware")
+      .then((r) => { if (live) { setData(r); setErr(null); } })
+      .catch((e) => live && setErr(e));
+    load();
+    const t = setInterval(load, 60000);  // the collector runs every ~10 min
+    return () => { live = false; clearInterval(t); };
+  }, []);
+  if (err) return <ErrorMsg error={err} />;
+  if (!data) return <Loading what="recorder hardware" />;
+  const rows = data.rows || [];
+  const ov = data.overview || {};
+  return (
+    <Card title="Hardware (iDRAC)" source="idrac"
+          kicker={`${rows.length} of ${ov.configured ?? 0} iDRAC(s) matched`
+                  + (data.overview_at ? ` · last cycle ${ageOf(data.overview_at)} ago` : "")}>
+      {rows.length === 0 ? (
+        <div className="msg">No recorder hardware yet. Add the recorders' iDRAC addresses
+          to <span className="mono">[idrac] hosts</span> and enable the collector.</div>
+      ) : (
+        <table className="grid">
+          <thead><tr><th></th><th>Server</th><th>Model / tag</th><th>Firmware</th>
+                     <th>Power</th><th>Inlet</th><th>Drives</th><th>RAID</th>
+                     <th>Problems</th><th>Recent SEL</th><th>Age</th></tr></thead>
+          <tbody>
+            {rows.map((r) => {
+              const d = r.detail || {};
+              const vols = (d.volumes || []).filter((v) => v.raid && v.raid !== "RawDevice");
+              return (
+                <tr key={r.device_id} className={r.state === "critical" ? "row-err" : ""}>
+                  <td><HwState value={r.state} at={r.updated_at} /></td>
+                  <td>{r.name}<div className="dim" style={{ fontSize: 11 }}>{r.site || ""}</div></td>
+                  <td>{r.model || "—"}<div className="dim mono" style={{ fontSize: 11 }}>{r.service_tag || ""}</div></td>
+                  <td className="mono" style={{ fontSize: 11 }}>iDRAC {r.idrac_firmware || "—"}
+                    <div className="dim">BIOS {r.bios_version || "—"}</div></td>
+                  <td>{r.power_state || "—"}
+                    {r.power_watts != null && <div className="dim mono" style={{ fontSize: 11 }}>{Math.round(r.power_watts)} W</div>}
+                    {r.psus_bad > 0 && <div className="state-pill err">{r.psus_bad} PSU</div>}</td>
+                  <td className="mono">{r.inlet_temp_c != null ? `${r.inlet_temp_c} °C` : "—"}</td>
+                  <td className="mono">{r.drives_total ? `${r.drives_total - (r.drives_bad || 0)}/${r.drives_total}` : "—"}
+                    {r.drives_predicted > 0 && <div className="state-pill warn">{r.drives_predicted} predicted</div>}</td>
+                  <td style={{ fontSize: 11 }}>{vols.length ? vols.map((v) => (
+                    <div key={v.name}><span className={"state-pill " + (v.health === "OK" ? "ok" : SEV_TONE[v.health] || "")}>
+                      {v.raid}</span> <span className="mono">{v.capacity_tb} TB</span></div>)) : "—"}</td>
+                  <td style={{ fontSize: 11 }}>{(d.problems || []).length
+                    ? d.problems.map((p) => <div key={p}>{p}</div>) : <span className="dim">none</span>}</td>
+                  <td style={{ fontSize: 11, maxWidth: 280 }}>{(d.sel || []).length ? (
+                    <details><summary>{d.sel.length} entr{d.sel.length === 1 ? "y" : "ies"} ·
+                      newest {String(d.sel[0].time || "").slice(0, 10)}</summary>
+                      {d.sel.map((e, i) => (
+                        <div key={i}><span className={"state-pill " + (SEV_TONE[e.severity] || "")}>{e.severity}</span>{" "}
+                          <span className="dim mono">{String(e.time || "").slice(0, 10)}</span> {e.message}</div>))}
+                    </details>) : <span className="dim">none</span>}</td>
+                  <td className="mono dim">{ageOf(r.updated_at) || "—"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+      {((ov.unmatched || []).length > 0 || (ov.failed || []).length > 0) && (
+        <div className="msg" style={{ fontSize: 11, marginTop: 10 }}>
+          {(ov.failed || []).map((f) => (
+            <div key={f.host}><span className="state-pill warn">no answer</span>{" "}
+              <span className="mono">{f.host}</span> <span className="dim">{f.error}</span></div>))}
+          {(ov.unmatched || []).map((u) => (
+            <div key={u.host}><span className="state-pill">unmatched</span>{" "}
+              <span className="mono">{u.host}</span> reports hostname
+              <span className="mono"> {u.reported_hostname || "(none)"}</span>, which is no
+              recording server — check the iDRAC's host name or the Milestone registration.</div>))}
+        </div>
+      )}
+      <div className="msg" style={{ fontSize: 11, marginTop: 10 }}>
+        The system event log is shown for context and never raises an alert: it is a
+        log, not a state, and Critical entries years old are normal there.
       </div>
     </Card>
   );

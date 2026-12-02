@@ -10,6 +10,7 @@ view is NetMon alerts scoped to surveillance devices (served from /api/alerts).
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import datetime, timedelta, timezone
 
@@ -904,9 +905,16 @@ def servers(engine: Engine = Depends(get_engine), _user=Depends(require_role(Rol
         # rather than implying every verdict is current — half the estate reads
         # "Service Available Critical" with a timestamp months old.
         "rs.comm_state, rs.cpu_state, rs.retention_state, rs.service_state, rs.states_at, "
-        "st.value AS status "
+        "st.value AS status, "
+        # iDRAC hardware (spec 27). hw_state carries `blind`; the row's own
+        # updated_at ages the facts. No iDRAC configured → all NULL → "—".
+        "hws.value AS hw_state, hws.updated_at AS hw_state_at, hw.drives_total AS hw_drives_total, "
+        "hw.drives_bad AS hw_drives_bad, hw.drives_predicted AS hw_drives_predicted, "
+        "hw.updated_at AS hw_updated_at "
         "FROM recording_servers rs JOIN devices d ON d.id = rs.device_id "
         "LEFT JOIN device_state st ON st.device_id = rs.device_id AND st.dimension = 'source_status' "
+        "LEFT JOIN device_state hws ON hws.device_id = rs.device_id AND hws.dimension = 'hardware' "
+        "LEFT JOIN server_hardware hw ON hw.device_id = rs.device_id "
         "LEFT JOIN (SELECT c.recording_server_device_id AS rsid, COUNT(*) AS total, "
         "                  SUM(CASE WHEN stx.value = 'up' THEN 1 ELSE 0 END) AS recording "
         "           FROM cameras c "
@@ -927,3 +935,27 @@ def storage(engine: Engine = Depends(get_engine), _user=Depends(require_role(Rol
         "rs.retention_days, rs.updated_at FROM recording_servers rs "
         "JOIN devices d ON d.id = rs.device_id "
         "WHERE rs.storage_total_gb IS NOT NULL ORDER BY d.name")]
+
+
+@router.get("/hardware")
+def hardware(engine: Engine = Depends(get_engine), _user=Depends(require_role(Role.viewer))) -> dict:
+    """Recorder hardware from the iDRACs (spec 27): one row per matched recorder,
+    plus the collector's last view of unmatched / failed iDRACs."""
+    rows = []
+    for r in db.fetch_all(
+        engine,
+        "SELECT hw.*, d.name, d.site, hws.value AS state, hws.updated_at AS state_at "
+        "FROM server_hardware hw JOIN devices d ON d.id = hw.device_id "
+        "LEFT JOIN device_state hws ON hws.device_id = hw.device_id AND hws.dimension = 'hardware' "
+        "ORDER BY d.site, d.name"):
+        row = dict(r)
+        try:
+            row["detail"] = json.loads(row.get("detail") or "{}")
+        except (TypeError, ValueError):
+            row["detail"] = {}
+        rows.append(row)
+    snap = read_snapshot(engine, "idrac.overview")
+    return {"rows": rows,
+            "overview": (snap or {}).get("payload"),
+            "overview_ok": (snap or {}).get("ok"),
+            "overview_at": (snap or {}).get("updated_at")}

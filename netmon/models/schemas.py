@@ -40,6 +40,8 @@ class Dimension(str, Enum):
     # lives in four places (this, device_state, alert_rules, state_events) and
     # all four have to know a new dimension.
     reachability = "reachability"
+    # Recorder hardware from iDRAC Redfish (spec 27, migration 044).
+    hardware = "hardware"
 
 
 class Severity(str, Enum):
