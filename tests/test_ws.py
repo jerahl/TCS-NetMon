@@ -176,3 +176,59 @@ def test_failed_handshake_is_a_failed_connection():
     assert handled == []          # never pumped an unsubscribed socket
     assert ws.connected is False
     assert ws.reconnects >= 2     # treated as a connection failure, so it retried
+
+
+class _Quiet:
+    async def recv(self):
+        await asyncio.sleep(10)
+        return "never"
+
+
+def _run_until(ws, done, limit=300):
+    async def driver():
+        task = asyncio.create_task(ws.run())
+        for _ in range(limit):
+            if done():
+                break
+            await asyncio.sleep(0.01)
+        ws.stop()
+        await asyncio.wait_for(task, timeout=2)
+    asyncio.run(driver())
+
+
+def test_idle_probe_that_answers_keeps_the_connection():
+    """A filtered stream can be silent for an hour. Quiet is not dead when the
+    session still answers, so the watchdog probes instead of reconnecting."""
+    connects = {"n": 0}
+    probed = []
+
+    @asynccontextmanager
+    async def connect():
+        connects["n"] += 1
+        yield _Quiet()
+
+    async def probe(conn):
+        probed.append(conn)
+
+    ws = ResilientWebSocket("quiet", connect, lambda m: None, on_idle=probe,
+                            watchdog_s=0.02, base_backoff=0, max_backoff=0)
+    _run_until(ws, lambda: len(probed) >= 3)
+    assert len(probed) >= 3 and ws.idle_probes >= 3
+    assert connects["n"] == 1 and ws.reconnects == 0
+
+
+def test_idle_probe_that_fails_reconnects():
+    connects = {"n": 0}
+
+    @asynccontextmanager
+    async def connect():
+        connects["n"] += 1
+        yield _Quiet()
+
+    async def probe(conn):
+        raise ConnectionError("session gone")
+
+    ws = ResilientWebSocket("quiet", connect, lambda m: None, on_idle=probe,
+                            watchdog_s=0.02, base_backoff=0, max_backoff=0)
+    _run_until(ws, lambda: ws.reconnects >= 2)
+    assert ws.reconnects >= 2 and ws.idle_probes == 0

@@ -265,3 +265,90 @@ def test_open_timeout_is_tunable_without_a_deploy(monkeypatch):
 
     asyncio.run(drive())
     assert seen["open_timeout"] == 90.0
+
+
+# ── narrowed subscription (2026-12-02) ──────────────────────────────────────
+
+class TypedClient(FakeClient):
+    """FakeClient plus the Config API's /eventTypes."""
+
+    TYPES = {"g-start": "CommunicationStarted", "g-err": "CommunicationError",
+             "g-motion": "MotionStart", "g-cpu": "CPU Usage Normal",
+             "g-gpu": "GPU Decoding Undefined"}
+
+    def __init__(self):
+        super().__init__()
+        self.type_calls = 0
+
+    async def event_types(self):
+        self.type_calls += 1
+        return [{"id": k, "name": v} for k, v in self.TYPES.items()]
+
+
+def test_narrowed_subscription_lists_only_the_wanted_event_type_ids():
+    """The wildcard is the firehose (~190 events/s live): each resource type
+    gets its own filter carrying only the GUIDs whose names are wanted."""
+    ess = MilestoneEss(TypedClient(), resource_types=("cameras", "recordingServers"),
+                       wanted={"cameras": lambda n: n.startswith("Communication"),
+                               "recordingServers": lambda n: n.startswith("CPU")})
+    conn = FakeConn()
+    asyncio.run(ess.handshake(conn))
+    sub = next(m for m in conn.sent if m["command"] == "addSubscription")
+    assert sub["filters"] == [
+        {"modifier": "include", "resourceTypes": ["cameras"], "sourceIds": ["*"],
+         "eventTypes": ["g-err", "g-start"]},
+        {"modifier": "include", "resourceTypes": ["recordingServers"], "sourceIds": ["*"],
+         "eventTypes": ["g-cpu"]},
+    ]
+    # Still exactly the three permitted verbs.
+    assert [m["command"] for m in conn.sent] == ["startSession", "addSubscription", "getState"]
+
+
+def test_a_resource_type_without_a_predicate_keeps_the_wildcard():
+    ess = MilestoneEss(TypedClient(), resource_types=("cameras", "recordingServers"),
+                       wanted={"cameras": lambda n: n == "CommunicationStarted"})
+    f = asyncio.run(ess.filters())
+    assert f[0]["eventTypes"] == ["g-start"] and f[1]["eventTypes"] == ["*"]
+
+
+def test_a_filter_that_matches_nothing_refuses_rather_than_widening_or_going_silent():
+    ess = MilestoneEss(TypedClient(), wanted={"cameras": lambda n: n == "Renamed in 2027"})
+    conn = FakeConn()
+    with pytest.raises(EssProtocolError, match="no Milestone event type"):
+        asyncio.run(ess.handshake(conn))
+    assert conn.sent == []          # failed before a session was even opened
+
+
+def test_event_type_names_are_fetched_once_per_instance():
+    client = TypedClient()
+    ess = MilestoneEss(client, wanted={"cameras": lambda n: n == "CommunicationStarted"})
+    asyncio.run(ess.handshake(FakeConn()))
+    asyncio.run(ess.handshake(FakeConn()))      # a reconnect
+    assert client.type_calls == 1
+
+
+def test_probe_is_a_getstate_on_the_same_session_with_the_next_command_id():
+    ess = MilestoneEss(FakeClient())
+    conn = FakeConn()
+
+    async def go():
+        await ess.handshake(conn)
+        return await ess.probe(conn)
+
+    reply = asyncio.run(go())
+    probe = conn.sent[-1]
+    assert probe["command"] == "getState" and probe["sessionId"] == "SESSION-FAKE"
+    assert probe["commandId"] == 4 and reply["commandId"] == 4
+
+
+def test_a_rejected_probe_raises_so_the_stream_reconnects():
+    ess = MilestoneEss(FakeClient())
+    conn = FakeConn()
+
+    async def go():
+        await ess.handshake(conn)
+        conn._fail_on = "getState"
+        await ess.probe(conn)
+
+    with pytest.raises(EssProtocolError, match="probe"):
+        asyncio.run(go())

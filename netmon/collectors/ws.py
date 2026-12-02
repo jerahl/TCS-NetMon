@@ -30,6 +30,7 @@ class ResilientWebSocket:
         handle: Handler,
         *,
         on_connect: Handler | None = None,
+        on_idle: Handler | None = None,
         watchdog_s: float = 60.0,
         base_backoff: float = 1.0,
         max_backoff: float = 30.0,
@@ -44,6 +45,12 @@ class ResilientWebSocket:
         # raises is treated as a failed connection — backoff and retry, rather
         # than pump a socket that was never subscribed.
         self._on_connect = on_connect
+        # Called with the connection when the watchdog fires. Returning normally
+        # means "quiet, not dead" and pumping resumes; raising means dead and
+        # it reconnects. Without it, silence is death — right for a firehose,
+        # wrong for a filtered stream that can be quiet for an hour.
+        self._on_idle = on_idle
+        self.idle_probes = 0
         self.watchdog_s = watchdog_s
         self.base_backoff = base_backoff
         self.max_backoff = max_backoff
@@ -89,6 +96,17 @@ class ResilientWebSocket:
             try:
                 msg = await asyncio.wait_for(conn.recv(), timeout=self.watchdog_s)
             except asyncio.TimeoutError:
+                if self._on_idle is not None:
+                    try:
+                        await self._on_idle(conn)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        log.warning("ws %s idle probe failed after %ss of silence, "
+                                    "reconnecting: %r", self.name, self.watchdog_s, exc)
+                        return
+                    self.idle_probes += 1
+                    continue
                 # Watchdog: a silent connection is a dead connection — reconnect.
                 log.warning("ws %s watchdog fired (no message in %ss)", self.name, self.watchdog_s)
                 return

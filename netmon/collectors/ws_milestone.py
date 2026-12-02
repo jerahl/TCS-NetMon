@@ -26,7 +26,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -125,12 +125,23 @@ class MilestoneEss:
 
     def __init__(self, client: MilestoneClient, *, ws_path: str = DEFAULT_WS_PATH,
                  resource_types: tuple[str, ...] = DEFAULT_RESOURCE_TYPES,
+                 wanted: Mapping[str, Callable[[str], bool]] | None = None,
                  command_timeout: float = 20.0,
                  open_timeout: float = 30.0,
                  max_frame_bytes: int = 32 * 1024 * 1024) -> None:
         self.client = client
         self.ws_path = ws_path
         self.resource_types = resource_types
+        # Resource type → which event-type *names* to subscribe to. None (or a
+        # resource type absent from the map) is the wildcard. Measured live
+        # 2026-12-02: the wildcard makes the Event Server push ~190 events/s,
+        # >99% motion/recording/FPS churn nothing here reads, and pads getState
+        # from 2,619 states to 9,227 (0.7 MB → 2.4 MB). Narrowed to what the
+        # callers read, getState returned the identical 2,619 states and the
+        # stream carried 0 events in 30 s.
+        self.wanted = dict(wanted or {})
+        self._type_names: dict[str, str] = {}
+        self._cid = _CommandIds()
         self.initial_state: dict | None = None
         self.command_timeout = command_timeout
         # How long the HTTP upgrade may take before the connect is abandoned.
@@ -187,7 +198,8 @@ class MilestoneEss:
         socket connected, so a failure here is a failed connection rather than
         a silently unsubscribed stream.
         """
-        cid = _CommandIds()
+        cid = self._cid = _CommandIds()
+        filters = await self.filters()
 
         started = await send_command(conn, {
             "command": "startSession", "commandId": cid.next(),
@@ -204,12 +216,7 @@ class MilestoneEss:
         subscribed = await send_command(conn, {
             "command": "addSubscription", "commandId": cid.next(),
             "sessionId": self.session_id,
-            "filters": [{
-                "modifier": "include",
-                "resourceTypes": list(self.resource_types),
-                "sourceIds": ["*"],
-                "eventTypes": ["*"],
-            }],
+            "filters": filters,
         }, timeout=self.command_timeout)
         if not _ok(subscribed):
             raise EssProtocolError(f"addSubscription rejected: {_why(subscribed)}")
@@ -224,6 +231,54 @@ class MilestoneEss:
         }, timeout=self.command_timeout)
 
         log.info("milestone ESS subscribed (session=%s)", "set" if self.session_id else "none")
+
+    async def filters(self) -> list[dict]:
+        """The addSubscription filters: one per resource type.
+
+        A narrowed resource type lists event-type GUIDs resolved from the
+        Config API's ``/eventTypes`` by name — the GUIDs are opaque, the names
+        are what the callers map. If a narrowed type resolves to no GUIDs (the
+        names changed in a Milestone upgrade, say) this raises rather than
+        subscribing to nothing (silent) or to everything (the firehose this
+        exists to stop): the caller then records the ESS as degraded, visibly.
+        """
+        if not self.wanted:
+            return [{"modifier": "include", "resourceTypes": list(self.resource_types),
+                     "sourceIds": ["*"], "eventTypes": ["*"]}]
+        if not self._type_names:
+            rows = await self.client.event_types()
+            self._type_names = {str(t.get("id")): str(t.get("name") or "") for t in rows}
+        out = []
+        for rt in self.resource_types:
+            want = self.wanted.get(rt)
+            if want is None:
+                ids = ["*"]
+            else:
+                ids = sorted(i for i, n in self._type_names.items() if n and want(n))
+                if not ids:
+                    raise EssProtocolError(
+                        f"no Milestone event type matches the {rt} filter — "
+                        "refusing to subscribe to nothing or to everything")
+            out.append({"modifier": "include", "resourceTypes": [rt],
+                        "sourceIds": ["*"], "eventTypes": ids})
+        return out
+
+    async def probe(self, conn: Any) -> dict:
+        """getState on the open session — the liveness check for a quiet stream.
+
+        A narrowed subscription is legitimately silent for minutes, so silence
+        no longer means dead. An answer proves the session (not just the TCP
+        socket the gateway keeps alive) is still there, and the reply is the
+        current state, so the caller can apply it as a repair. Raises when the
+        session is gone, so the caller reconnects.
+        """
+        reply = await send_command(conn, {
+            "command": "getState", "commandId": self._cid.next(),
+            "sessionId": self.session_id,
+        }, timeout=self.command_timeout)
+        if not _ok(reply):
+            raise EssProtocolError(f"getState probe rejected: {_why(reply)}")
+        return reply
 
     async def observe_event_types(self, raw: Any) -> None:
         """Count event types without interpreting them.

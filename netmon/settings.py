@@ -221,6 +221,13 @@ REGISTRY: list[SettingDef] = [
        "gateway — raise it when 'timed out during opening handshake' is in the "
        "log and the Config API is answering normally. Costs latency on a dead "
        "socket, never a fabricated value.", min=5, max=120),
+    _d("milestone.ess_narrow", "bool", True, "Narrow the Events/State subscription",
+       "Subscribe only to the event types NetMon reads (camera and recorder "
+       "Communication, recorder CPU, retention and service state) instead of "
+       "every event. The wildcard makes the Event Server push ~190 events/s of "
+       "motion and recording churn to NetMon. Turn off only to compare against "
+       "the old behaviour. The per-cycle snapshot picks it up on Apply; the "
+       "live subscription only after a service restart.", restart=True),
     _d("milestone.ess_stale_after_s", "int", 1800, "Camera status goes stale after (s)",
        "A camera's ESS up/down verdict that has not been re-confirmed for this "
        "long is shown as 'stale' instead — not up, not down — and stops driving "
