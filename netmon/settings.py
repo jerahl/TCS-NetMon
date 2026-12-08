@@ -253,6 +253,9 @@ REGISTRY: list[SettingDef] = [
     _d("idrac.hosts", "str", "", "iDRAC addresses",
        "Comma or space separated. Each is matched to its recording server by the "
        "hostname the iDRAC reports.", restart=True),
+    _d("idrac.map", "str", "", "Pin iDRAC to recorder",
+       "host=recorder pairs, comma separated, for an iDRAC that reports a blank "
+       "or wrong hostname. Overrides the hostname match.", restart=True),
     _d("idrac.user", "str", "", "Read-only iDRAC user", restart=True),
     _d("idrac.pass", "secret", "", "iDRAC password", "Write-only.", restart=True),
     _d("idrac.verify_ssl", "bool", False, "Verify TLS certificate",
