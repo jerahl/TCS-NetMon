@@ -233,6 +233,14 @@ REGISTRY: list[SettingDef] = [
        "long is shown as 'stale' instead — not up, not down — and stops driving "
        "alerts and automation. 0 disables.", min=0),
 
+    _d("milestone.alarms_enabled", "bool", True, "Read open Milestone alarms",
+       "Each cycle, GET the Alarm Manager's alarms that are not Closed (spec 28). "
+       "Read-only: acknowledging and closing stay in the Smart Client. Off keeps "
+       "the last list, aging."),
+    _d("milestone.alarms_max_pages", "int", 10, "Alarm pages per cycle",
+       "500 alarms per page, newest first. Hitting the cap is reported, not hidden.",
+       min=1, max=100),
+
     _d("threecx.enabled", "bool", False, "Enable 3CX collector"),
     _d("threecx.url", "str", "", "Base URL"),
     _d("threecx.client_id", "str", "", "OAuth client id"),

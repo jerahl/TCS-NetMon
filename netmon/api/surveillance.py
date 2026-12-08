@@ -89,6 +89,12 @@ def summary(engine: Engine = Depends(get_engine), _user=Depends(require_role(Rol
         # Per-tier camera counts, so the filter chips can carry their own
         # numbers rather than the UI counting a list it has not fetched yet.
         "cameras_by_status": _camera_status_counts(engine),
+        # Recorders on a different XProtect release from the management server
+        # (spec 28 §2) — the upgrade that missed one.
+        "servers_version_behind": _versions_behind(engine),
+        # Open Milestone Alarm Manager alarms (spec 28 §1); None until the
+        # collector has read them once, never a confident 0.
+        **_milestone_alarm_counts(engine),
         "overview": read_snapshot(engine, "milestone.overview"),
         "updated_at": cam.get("updated_at"),
         # Environment facts the header and the XProtect roll-up show, lifted out
@@ -97,6 +103,21 @@ def summary(engine: Engine = Depends(get_engine), _user=Depends(require_role(Rol
         # renders "—" and says why (spec 20 §4).
         **_environment(engine),
     }
+
+
+def _versions_behind(engine: Engine) -> int:
+    mgmt = _environment(engine).get("version")
+    return sum(1 for r in db.fetch_all(engine, "SELECT version FROM recording_servers")
+               if version_behind(r["version"], mgmt))
+
+
+def _milestone_alarm_counts(engine: Engine) -> dict:
+    snap = read_snapshot(engine, "milestone.overview") or {}
+    p = snap.get("payload") or {}
+    if "alarms_open" not in p:
+        return {"milestone_alarms_open": None, "milestone_alarms_high": None}
+    return {"milestone_alarms_open": p.get("alarms_open"),
+            "milestone_alarms_high": p.get("alarms_open_high")}
 
 
 def _environment(engine: Engine) -> dict:
@@ -890,6 +911,29 @@ def _snap_error(status: int, reason: str) -> Response:
 
 @router.get("/servers")
 def servers(engine: Engine = Depends(get_engine), _user=Depends(require_role(Role.viewer))) -> list[dict]:
+    rows = _server_rows(engine)
+    mgmt = _environment(engine).get("version")
+    for r in rows:
+        r["version_behind"] = version_behind(r.get("version"), mgmt)
+    return rows
+
+
+def _major_minor(version: str | None) -> tuple[str, str] | None:
+    parts = str(version or "").strip().split(".")
+    return (parts[0], parts[1]) if len(parts) >= 2 and parts[0] and parts[1] else None
+
+
+def version_behind(recorder: str | None, management: str | None) -> bool:
+    """A recorder is behind when its XProtect major.minor differs from the
+    management server's (spec 28 §2). Only major.minor: `/sites` says
+    "26.2.0.1" where a recorder says "26.2.20486.1" for the same release, so a
+    full comparison would flag the whole estate. Unknown on either side is
+    never drift."""
+    a, b = _major_minor(recorder), _major_minor(management)
+    return bool(a and b and a != b)
+
+
+def _server_rows(engine: Engine) -> list[dict]:
     # Channel counts come from the cameras table, not from the Config API:
     # `cameraCount`/`recordingCameraCount` are NULL for all 22 recorders on this
     # deployment, and the camera→recorder link is already stored, so counting is
@@ -924,6 +968,34 @@ def servers(engine: Engine = Depends(get_engine), _user=Depends(require_role(Rol
         "           GROUP BY c.recording_server_device_id) cnt "
         "  ON cnt.rsid = rs.device_id "
         "ORDER BY d.site, d.name")]
+
+
+@router.get("/milestone-alarms")
+def milestone_alarms(engine: Engine = Depends(get_engine),
+                     _user=Depends(require_role(Role.viewer))) -> dict:
+    """Open alarms from Milestone's Alarm Manager (spec 28), most urgent first.
+
+    Read-only: NetMon never acknowledges, assigns or closes a Milestone alarm —
+    that stays in the Smart Client, next to the video. ``read_at`` is when the
+    collector last read the list successfully; rows carry their own
+    ``updated_at`` so a stalled read shows its age rather than passing as
+    current (§4.5)."""
+    rows = [dict(r) for r in db.fetch_all(
+        engine,
+        "SELECT a.id, a.local_id, a.name, a.message, a.source_name, a.camera_id, "
+        "a.device_id, d.name AS camera_name, d.site, a.state_level, a.state_name, "
+        "a.priority_level, a.priority_name, a.category_name, a.assigned_to, "
+        "a.alarm_time, a.last_updated, a.updated_at "
+        "FROM milestone_alarms a LEFT JOIN devices d ON d.id = a.device_id "
+        "ORDER BY COALESCE(a.priority_level, 99), a.alarm_time DESC")]
+    snap = read_snapshot(engine, "milestone.overview") or {}
+    p = snap.get("payload") or {}
+    return {
+        "rows": rows,
+        "read_at": p.get("alarms_at"),
+        "truncated": bool(p.get("alarms_truncated")),
+        "degraded": "alarms" in (p.get("degraded") or []),
+    }
 
 
 @router.get("/storage")

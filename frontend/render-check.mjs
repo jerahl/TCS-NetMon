@@ -548,6 +548,45 @@ const cases = [
            { device_id: 2, name: "WFS-BCD-DVR", hostname: null, site: null, role: null,
              version: null, chans_total: null, chans_recording: null,
              storage_total_gb: null, retention_days: null, status: "blind" }] }],
+  // ─── Spec 28: Milestone alarms + recorder version drift ───────────────
+  ["ServersTab · a recorder the upgrade missed", S.ServersTab, {
+    managementVersion: "26.2.0.1",
+    rows: [{ device_id: 1, name: "NHS-BCD-DVR", site: "Northridge", version: "26.2.20486.1",
+             version_behind: false, status: "up" },
+           { device_id: 2, name: "TRAN-BCD-MS", site: "Transportation", version: "25.2.16119.1",
+             version_behind: true, status: "up" }] },
+   (html) => {
+     const text = html.replace(/<!-- -->/g, "");
+     if ((text.match(/older release/g) || []).length !== 1) {
+       throw new Error("exactly the one behind recorder should be flagged");
+     }
+     if (!text.includes("1 on an older XProtect release")) throw new Error("kicker count missing");
+   }],
+  ["MilestoneAlarmsCard · open high alarms, one on an unregistered source", S.MilestoneAlarmsCard, {
+    data: { read_at: "2026-12-08T17:00:00", truncated: false, degraded: false, rows: [
+      { id: "a1", local_id: 2957, name: "Gun Detection - Left Side", message: "External Event",
+        source_name: "Gun Detection - Left Side", device_id: 42, camera_name: "BHS-Hall-Cam1",
+        site: "Bryant High", state_name: "New", priority_level: 1, priority_name: "High",
+        assigned_to: null, alarm_time: "2026-12-04T18:29:16" },
+      { id: "a2", local_id: 12, name: "Door forced", message: "Door forced",
+        source_name: "Access door 3", device_id: null, camera_name: null, site: null,
+        state_name: "In progress", priority_level: 2, priority_name: "Medium",
+        assigned_to: "Security Desk", alarm_time: "2026-12-08T16:00:00" }] } },
+   (html) => {
+     const text = html.replace(/<!-- -->/g, "");
+     if (!html.includes('href="#/camera/42"')) throw new Error("registered camera not linked");
+     if (html.includes('href="#/camera/null"')) throw new Error("unregistered source linked");
+     if (!text.includes("2 open · 1 high · 1 unassigned")) throw new Error("kicker counts wrong");
+     if (!text.includes("nobody")) throw new Error("unassigned not named");
+     if (/<button/.test(html)) throw new Error("Milestone alarms must be read-only");
+   }],
+  ["MilestoneAlarmsCard · read failed, list kept and called stale", S.MilestoneAlarmsCard, {
+    data: { read_at: "2026-12-08T16:00:00", truncated: true, degraded: true, rows: [] } },
+   (html) => {
+     if (!html.includes("stale") || !html.includes("partial")) {
+       throw new Error("a failed or capped read must say so");
+     }
+   }],
   // ─── S6: Sites / Storage / Alarms actions / Evidence Lock ──────────────
   ["SitesTab · a school in trouble beside a clean one", S.SitesTab, {
     sites: [

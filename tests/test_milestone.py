@@ -40,6 +40,10 @@ class FakeMs:
         self.site_fail = None
         self.license_data = []
         self.license_fail = None
+        # Alarm Manager (spec 28): open alarms and whether paging ran out.
+        self.alarms_data = []
+        self.alarms_truncated = False
+        self.alarms_fail = None
 
     async def recording_servers(self):
         if self.fail:
@@ -79,6 +83,11 @@ class FakeMs:
         if self.license_fail:
             raise self.license_fail
         return self.license_data
+
+    async def open_alarms(self, max_pages=10):
+        if self.alarms_fail:
+            raise self.alarms_fail
+        return self.alarms_data, self.alarms_truncated
 
     async def hardware_driver_settings(self, hardware_id):
         self.settings_calls.append(hardware_id)

@@ -148,6 +148,23 @@ Ported from `reference/zabbix/milestone/*`.
   for devices matched by `milestone_hardware_id`, `source_status` for recording
   servers (running → up/down) and the `recording` dimension for cameras. Blind
   on unreachable. Interval `[milestone] interval_s` (default 120s).
+- **Alarm Manager** (spec 28, inside the cycle, after the inventory):
+  `GET /api/rest/v1/alarms?page=N&size=500&orderBy=desc:'time'`, newest first,
+  Closed (state level 11) dropped in NetMon — the API silently ignores filter
+  parameters it does not know, so none is sent. Stops at a short page or at
+  `alarms_max_pages` (default 10); running out sets `alarms_truncated`.
+  Replace-on-refresh into `milestone_alarms` (migration 045), each alarm's
+  `cameraId` resolved to a registry camera or left NULL. Counts go into the
+  overview snapshot (`alarms_open`, `alarms_open_high`, `alarms_unassigned`,
+  `alarms_oldest_open`, `alarms_at`).
+  - *Failure mode:* soft. A failed read adds `alarms` to `degraded`, keeps the
+    previous rows (aging by `updated_at`) and the previous counts; an empty
+    successful read clears the table.
+  - *Read-only:* the API also offers `PATCH /alarms/{id}` and `POST /alarms`;
+    NetMon calls neither. Acknowledge/assign/close stay in the Smart Client.
+  - *Switch:* `alarms_enabled` (default true), web-editable.
+  - *Recorder version drift* (spec 28 §2) is not collected here — the API
+    compares each recorder's stored `version` with `/sites` at read time.
 - **Events/State snapshot** (inside the cycle): `startSession → addSubscription
   → getState` over the ESS WebSocket, ~16,500 states out of one ~4 MB reply.
   Gives per-camera `source_status` (the Config API has no such field) and the
