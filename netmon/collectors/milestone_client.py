@@ -70,6 +70,9 @@ def _items(resp: dict) -> list[dict]:
     return resp if isinstance(resp, list) else []
 
 
+IDP_TOKEN_PATHS = ("/IDP/connect/token", "/API/IDP/connect/token")
+
+
 class MilestoneClient:
     def __init__(self, host: str, user: str, password: str, *, scheme: str = "https",
                  client_id: str = "GrantValidatorClient", verify_ssl: bool = True,
@@ -92,7 +95,13 @@ class MilestoneClient:
             "client_id": self._client_id,
         }
         try:
-            resp = await client.post("/IDP/connect/token", data=form)
+            # The management server hosts the IDP at /IDP; a standalone API
+            # Gateway proxies it under /API/IDP and 404s the bare path.
+            resp = None
+            for path in IDP_TOKEN_PATHS:
+                resp = await client.post(path, data=form)
+                if resp.status_code != 404:
+                    break
         except httpx.HTTPError as exc:
             raise MilestoneError(f"Milestone IDP transport error: {exc}") from exc
         if resp.status_code >= 400:

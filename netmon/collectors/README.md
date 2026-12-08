@@ -142,7 +142,7 @@ Ported from `reference/lib/PFClient.php`.
 
 Ported from `reference/zabbix/milestone/*`.
 
-- **Auth:** OAuth2 password grant `POST /IDP/connect/token`
+- **Auth:** OAuth2 password grant `POST /IDP/connect/token` (falls back to `/API/IDP/connect/token` on 404, the path on a standalone API Gateway)
   (`client_id=GrantValidatorClient`) → bearer token.
 - **Config API poll** (`/api/rest/v1/recordingServers`, `/cameras`): writes,
   for devices matched by `milestone_hardware_id`, `source_status` for recording
