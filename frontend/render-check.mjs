@@ -365,6 +365,44 @@ const cases = [
      if (!html.includes("site-prob")) throw new Error("collapsed group hid its problem count");
    }],
 
+  // Spec 29 fleet list: the DHCP filter narrows the tree to mismatched
+  // cameras and lists their findings above the wall.
+  ["CamerasView · DHCP doesn't match filter", C.CamerasView, {
+    groups: [{ id: "g", name: "ALB", path: "ALB", total: 2, milestone_camera_count: 2 }],
+    cams: [{ device_id: 1, name: "alb-cam-131", reachability: "up", group_ids: ["g"] },
+           { device_id: 2, name: "alb-cam-200", reachability: "up", group_ids: ["g"] }],
+    activeId: null, collapsed: new Set(), onToggle: () => {}, onAllCollapsed: () => {},
+    status: "dhcp", onStatus: () => {}, q: "", onQ: () => {},
+    dhcp: { kind: "camera", stale: false, checked_at: new Date().toISOString(),
+      totals: { ok: 1, mismatch: 1, unknown: 0 }, counts: { ip_other_mac: 1 },
+      rows: [{ device_id: 1, name: "alb-cam-131", site: "Alberta", ip: "10.21.18.131",
+        mac: "00:07:5f:aa:aa:aa", scope_name: "ALB-CAM",
+        findings: [{ code: "ip_other_mac", detail: "DHCP has 10.21.18.131 assigned to 00:07:5f:ea:75:06" }] }] } },
+   (html) => {
+     const text = html.replace(/<!-- -->/g, "").replace(/&#x27;/g, "'");
+     if (!text.includes("DHCP doesn't match (Micetro) (1)")) throw new Error("filter count missing");
+     if (!html.includes('href="#/cameras/1"')) throw new Error("mismatched camera not linked");
+     if (text.includes("alb-cam-200")) throw new Error("a matching camera leaked into the DHCP filter");
+     if (!text.includes("1 of 2 cameras")) throw new Error("kicker totals wrong");
+   }],
+  ["DhcpMismatchList · stale list says so, unknowns counted", DHCP.DhcpMismatchList, {
+    noun: "APs", hrefFor: (r) => `#/wireless/${r.device_id}`,
+    data: { kind: "ap", stale: true, checked_at: new Date(Date.now() - 3 * 86400e3).toISOString(),
+      totals: { ok: 733, mismatch: 1, unknown: 1 }, counts: { not_in_dhcp: 1 },
+      rows: [{ device_id: 776, name: "AH-6060c0", site: "MLK", ip: "172.16.118.30",
+        mac: "bc:f3:10:60:60:c0",
+        findings: [{ code: "not_in_dhcp", detail: "DHCP has no lease or reservation for 172.16.118.30" }] }] } },
+   (html) => {
+     const text = html.replace(/<!-- -->/g, "");
+     if (!text.includes("stale")) throw new Error("stale list not called stale");
+     if (!text.includes("1 more could not be checked")) throw new Error("unknowns hidden");
+     if (!html.includes('href="#/wireless/776"')) throw new Error("AP not linked");
+     if (!text.includes("IP not in DHCP (1)")) throw new Error("finding filter missing");
+   }],
+  ["DhcpMismatchList · not run yet", DHCP.DhcpMismatchList, {
+    noun: "APs", hrefFor: () => "#", data: { rows: [], totals: {}, counts: {}, checked_at: null } },
+   (html) => { if (!html.includes("has not run yet")) throw new Error("never-run not said"); }],
+
   // Smart Client views (migration 043): "not in a view first" puts the
   // unwatched camera ahead of its group-mates, tags it, and counts it.
   ["CamerasView · sort not-in-a-view first", C.CamerasView, {

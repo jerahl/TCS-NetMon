@@ -2,6 +2,7 @@ import React from "react";
 import { getJSON } from "../api.js";
 import { Loading, ErrorMsg, Dot, SourceBadge, sevColor } from "../primitives.jsx";
 import { ApDetailPage } from "./ap_detail.jsx";
+import { DhcpMismatchList, useDhcpMismatches } from "../dhcp_check.jsx";
 
 // Wireless APs — the AP navigator (spec 18).
 //
@@ -94,6 +95,9 @@ export function WirelessPage({ id }) {
   const [seeded, setSeeded] = React.useState(false);
   const [problemsOnly, setProblemsOnly] = React.useState(false);
   const [q, setQ] = React.useState("");
+  // Spec 29: the nightly DHCP check. Read once per visit — it changes nightly.
+  const [dhcpOnly, setDhcpOnly] = React.useState(false);
+  const dhcp = useDhcpMismatches("ap");
 
   React.useEffect(() => {
     let live = true;
@@ -138,8 +142,10 @@ export function WirelessPage({ id }) {
   if (!fleet) return <Loading what="AP fleet" />;
 
   const needle = q.trim().toLowerCase();
+  const dhcpIds = dhcp?.rows ? new Set(dhcp.rows.map((r) => r.device_id)) : null;
   const shown = fleet.filter((a) =>
     (!problemsOnly || a.status !== "up") &&
+    (!dhcpOnly || (!!dhcpIds && dhcpIds.has(a.id))) &&
     (!needle || `${a.name} ${a.site || ""} ${a.model || ""} ${a.ip || ""}`
       .toLowerCase().includes(needle)));
 
@@ -177,6 +183,13 @@ export function WirelessPage({ id }) {
                     onClick={() => setProblemsOnly((v) => !v)}>
               {problemsOnly ? "◉" : "○"} Problems only ({problems})
             </button>
+            <button type="button"
+                    className={"linkish" + (dhcpOnly ? " active" : "")}
+                    style={{ marginLeft: 10 }}
+                    title="APs whose DHCP lease in Micetro does not match (nightly check)"
+                    onClick={() => setDhcpOnly((v) => !v)}>
+              {dhcpOnly ? "◉" : "○"} DHCP doesn't match{dhcpIds ? ` (${dhcpIds.size})` : ""}
+            </button>
           </div>
           <div className="host-nav-tools">
             <input type="text" placeholder="filter APs…" value={q}
@@ -184,7 +197,8 @@ export function WirelessPage({ id }) {
           </div>
           {siteNames.length === 0 ? (
             <div className="host-nav-hint">
-              {problemsOnly ? "No APs with problems." : "No APs match."}
+              {dhcpOnly && !problemsOnly && !needle ? "No APs with a DHCP mismatch."
+                : problemsOnly ? "No APs with problems." : "No APs match."}
             </div>
           ) : siteNames.map((site) => (
             <SiteGroup key={site} site={site} rows={sites[site]} activeId={activeId}
@@ -195,6 +209,10 @@ export function WirelessPage({ id }) {
         <div className="sw-main">
           {activeId ? (
             <ApDetailPage id={activeId} embedded />
+          ) : dhcpOnly ? (
+            <DhcpMismatchList data={dhcp} noun="APs"
+                              rows={new Set(shown.map((a) => a.id))}
+                              hrefFor={(r) => `#/wireless/${r.device_id}`} />
           ) : (
             <div className="msg">
               Select an AP from the navigator.
