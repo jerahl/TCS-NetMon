@@ -312,6 +312,11 @@ Ported from `reference/zabbix/milestone/*`.
 Both collectors are standalone-runnable
 (`python -m netmon.collectors.packetfence|milestone --once|--loop`).
 
+### Snapshot health and retired cameras (spec 30)
+
+* **`milestone_ess_snapshot`** is its own `collector_health` row: the per-cycle Events & State `getState` snapshot, success or failure with its reason. The cycle still survives a failed snapshot; this row is what makes the failure show on NetMon Status. The overview carries `ess_snapshots_1h` / `ess_snapshot_failures_1h`.
+* **Cameras Milestone no longer lists** are marked `source_status = removed` and, after `retire_missing_after_s` (default 24 h), disabled with `retired_at` / `retired_reason`. They are re-enabled if Milestone lists them again; an operator's own disable is never touched. If more than max(25, 10%) vanish at once, nothing is marked and `retire_guard` is added to `degraded`.
+
 ## Camera operations (`netmon/cameras/`) — the one write to hardware
 
 Not a collector: `[camera_ops]`, spec 20 S8 / gate D11, **default off with

@@ -25,13 +25,16 @@ import asyncio
 import logging
 import re
 import sys
+import time
+from collections import deque
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlsplit
 
+from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-from netmon import db
+from netmon import db, health
 from netmon.collectors.base import Collector, run_standalone
 from netmon.collectors.milestone_client import MilestoneClient, MilestoneError
 from netmon.config import Config
@@ -93,6 +96,16 @@ def ess_recorder_wanted(name: str) -> bool:
 ESS_WANTED = {"cameras": ess_camera_wanted, "recordingServers": ess_recorder_wanted}
 
 log = logging.getLogger("netmon.collectors.milestone")
+
+#: NetMon Status row for the per-cycle Events & State snapshot (spec 30 §1).
+#: The cycle survives a failed snapshot — ESS is enrichment — so without its
+#: own row a day of timeouts showed as a healthy collector with 0 failures.
+ESS_SNAPSHOT_HEALTH = "milestone_ess_snapshot"
+
+#: Never retire more than this share of registered cameras in one cycle: a
+#: short or partial camera list must not look like a mass removal (spec 30 §2).
+RETIRE_MAX_SHARE = 0.10
+RETIRE_MAX_FLOOR = 25
 
 
 def _truthy(*vals: Any) -> bool:
@@ -647,8 +660,14 @@ class MilestoneCollector(Collector):
                  ess_open_timeout: float = 30.0, views_enabled: bool = True,
                  views_interval_s: float = 900.0, ess_stale_after_s: float = 1800.0,
                  ess_narrow: bool = True, alarms_enabled: bool = True,
-                 alarms_max_pages: int = 10) -> None:
+                 alarms_max_pages: int = 10,
+                 retire_missing_after_s: float = 86400.0) -> None:
         super().__init__(engine)
+        #: Spec 30 §2: 0 marks missing cameras `removed` but never retires them.
+        self.retire_missing_after_s = max(0.0, float(retire_missing_after_s))
+        #: Snapshot outcomes over the last hour, for the overview (spec 30 §1).
+        self._ess_window: deque[tuple[float, bool]] = deque()
+        self._ess_error: str | None = None
         self.client = client
         # Open Alarm Manager alarms (spec 28). One paged GET per cycle; off
         # without a deploy (§4.3), and turning it off leaves the last rows
@@ -737,6 +756,7 @@ class MilestoneCollector(Collector):
                    alarms_enabled=str(s.get("alarms_enabled", "true")).strip().lower()
                    in ("1", "true", "yes", "on"),
                    alarms_max_pages=int(s.get("alarms_max_pages") or 10),
+                   retire_missing_after_s=float(s.get("retire_missing_after_s", 86400) or 0),
                    ess_narrow=str(s.get("ess_narrow", "true")).strip().lower()
                    in ("1", "true", "yes", "on"))
 
@@ -966,6 +986,7 @@ class MilestoneCollector(Collector):
                 # us tearing down mid-send 720 times a day.
                 await conn.close()
             if not states:
+                self._ess_error = "Events & State answered getState with no states"
                 return None
             names = await self._event_type_names()
             cams: dict[str, tuple[str, str]] = {}
@@ -997,6 +1018,7 @@ class MilestoneCollector(Collector):
             # of 1,444 failures in the week to 2026-09-17 logged exactly that:
             # a warning that named no cause. Fall back to the type name so the
             # line is always diagnosable (§4.5 — fail loud, not merely fail).
+            self._ess_error = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
             log.warning("milestone ESS state unavailable, status left "
                         "as-is rather than guessed: %s",
                         str(exc) or type(exc).__name__)
@@ -1099,6 +1121,114 @@ class MilestoneCollector(Collector):
                         len(flipped), int(self.ess_stale_after_s))
         return len(flipped)
 
+    async def _ess_snapshot(self):
+        """``_ess_state`` with its own NetMon Status row (spec 30 §1).
+
+        The cycle carries on without the snapshot, so its outcome is recorded
+        separately: a failure counts in ``consecutive_failures`` with its reason,
+        and the last hour's failures go into the overview so an intermittent
+        problem is visible even straight after a success.
+        """
+        health.record_start(self.engine, ESS_SNAPSHOT_HEALTH)
+        self._ess_error = None
+        t0 = time.monotonic()
+        ess = await self._ess_state()
+        ms = int((time.monotonic() - t0) * 1000)
+        if ess is None:
+            health.record_error(self.engine, ESS_SNAPSHOT_HEALTH,
+                                message=self._ess_error or "snapshot unavailable",
+                                duration_ms=ms)
+        else:
+            health.record_success(self.engine, ESS_SNAPSHOT_HEALTH,
+                                  records=len(ess[0]), duration_ms=ms)
+        mono = time.monotonic()
+        self._ess_window.append((mono, ess is not None))
+        while self._ess_window and mono - self._ess_window[0][0] > 3600:
+            self._ess_window.popleft()
+        return ess
+
+    def _ess_window_stats(self) -> dict:
+        tries = len(self._ess_window)
+        return {"ess_snapshots_1h": tries,
+                "ess_snapshot_failures_1h": sum(1 for _, ok in self._ess_window if not ok)}
+
+    def _reconcile_missing(self, cameras: list[dict], now: datetime,
+                           degraded: list[str]) -> int:
+        """Cameras Milestone no longer lists (spec 30 §2).
+
+        Called only after a successful, non-empty camera list. A registered
+        camera absent from it is marked ``source_status = removed`` (not blind:
+        NetMon can see Milestone fine, and Milestone says the camera is gone)
+        and stamped ``milestone_missing_since``. Once missing longer than
+        ``retire_missing_after_s`` it is retired: disabled, with
+        ``retired_at``/``retired_reason`` recorded. A camera that reappears is
+        un-stamped and, if this collector retired it, re-enabled. An operator's
+        own disable (``retired_at`` NULL) is never touched.
+        """
+        if not cameras:
+            return 0
+        seen = {str(c.get("id")).lower() for c in cameras if c.get("id")}
+        rows = db.fetch_all(
+            self.engine,
+            "SELECT id, enabled, milestone_hardware_id AS h, milestone_missing_since AS ms, "
+            "retired_at FROM devices WHERE device_type = 'camera' "
+            "AND milestone_hardware_id IS NOT NULL AND milestone_hardware_id <> ''")
+        naive = now.replace(tzinfo=None)
+        written = 0
+        back = [r for r in rows if str(r["h"]).lower() in seen
+                and (r["ms"] is not None or r["retired_at"] is not None)]
+        with self.engine.begin() as conn:
+            for r in back:
+                if r["retired_at"] is not None:
+                    conn.execute(text(
+                        "UPDATE devices SET enabled = 1, retired_at = NULL, retired_reason = NULL, "
+                        "milestone_missing_since = NULL WHERE id = :i"), {"i": r["id"]})
+                else:
+                    conn.execute(text("UPDATE devices SET milestone_missing_since = NULL "
+                                      "WHERE id = :i"), {"i": r["id"]})
+        if back:
+            log.info("milestone: %d camera(s) listed again — missing mark cleared, "
+                     "%d re-enabled", len(back), sum(1 for r in back if r["retired_at"]))
+
+        active = [r for r in rows if r["enabled"]]
+        missing = [r for r in active if str(r["h"]).lower() not in seen]
+        if not missing:
+            return len(back)
+        limit = max(RETIRE_MAX_FLOOR, int(len(active) * RETIRE_MAX_SHARE))
+        if len(missing) > limit:
+            degraded.append("retire_guard")
+            log.warning("milestone: %d of %d registered cameras are absent from the camera "
+                        "list, over the %d guard — treating the list as suspect and "
+                        "marking none removed", len(missing), len(active), limit)
+            return len(back)
+
+        cutoff = naive - timedelta(seconds=self.retire_missing_after_s)
+        retire = []
+        with self.engine.begin() as conn:
+            for r in missing:
+                since = r["ms"]
+                if isinstance(since, str):
+                    since = datetime.fromisoformat(since)
+                if since is None:
+                    since = naive
+                    conn.execute(text("UPDATE devices SET milestone_missing_since = :t "
+                                      "WHERE id = :i"), {"t": naive, "i": r["id"]})
+                if self.retire_missing_after_s and since <= cutoff:
+                    retire.append(r["id"])
+                    conn.execute(text(
+                        "UPDATE devices SET enabled = 0, retired_at = :t, retired_reason = :why "
+                        "WHERE id = :i"),
+                        {"t": naive, "i": r["id"],
+                         "why": f"not in Milestone's camera list since {since:%Y-%m-%d %H:%M} UTC"})
+        write_states(self.engine, [(int(r["id"]), "source_status", "removed", "unknown",
+                                    "milestone") for r in missing if r["id"] not in retire])
+        written += len(back) + len(missing)
+        log.warning("milestone: %d registered camera(s) not in Milestone's camera list — "
+                    "%d marked removed, %d retired after %ds missing",
+                    len(missing), len(missing) - len(retire), len(retire),
+                    int(self.retire_missing_after_s))
+        return written
+
     async def run_once(self) -> int:
         registry = self._by_milestone_id()
         try:
@@ -1170,7 +1300,7 @@ class MilestoneCollector(Collector):
         # 2,659 rows sat two days stale and held 2,659 open alerts. The ESS can
         # tell; None means it could not be reached, and prior state is then left
         # untouched rather than downgraded to a guess.
-        ess = await self._ess_state() if self.ess_enabled else None
+        ess = await self._ess_snapshot() if self.ess_enabled else None
         if self.ess_enabled and ess is None:
             degraded.append("ess")
         ess_status, ess_rs = (ess if ess else ({}, {}))
@@ -1253,6 +1383,7 @@ class MilestoneCollector(Collector):
         write_states(self.engine, cam_states)
         written += len(cam_states)
         written += self._sweep_stale(now)
+        written += self._reconcile_missing(cameras, now, degraded)
 
         # Fail loud on the silent-empty trap: Milestone answered, but none of its
         # entities are linked to a registry device (nothing seeded
@@ -1404,6 +1535,8 @@ class MilestoneCollector(Collector):
             **self._views_stats,
             # Open Alarm Manager alarms (spec 28), from the last successful read.
             **self._alarm_stats,
+            # Events & State snapshot outcomes over the last hour (spec 30 §1).
+            **self._ess_window_stats(),
             # Which enrichments failed this cycle. Without this a 0 GB storage
             # roll-up is indistinguishable from "the endpoint 400s", and the UI
             # would render an outright absence of data as "nothing used".
