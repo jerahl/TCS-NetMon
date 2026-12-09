@@ -64,7 +64,10 @@ Migration 046, `ddi_mac_checks`: one row per AP/camera, replace-on-refresh after
 * `GET /api/ddi/mac-check/{device_id}` returns the stored row (or `{checked: false}`), with `stale: true` when `checked_at` is over 36 hours old. A DB read; no Micetro call.
 * AP detail and camera detail pages: when the verdict is `mismatch`, a warning note lists each finding in plain words. `unknown` shows a muted note with the reason. `ok` shows nothing. A stale result says how old it is.
 
-Not in this spec: alert rules, a fleet-wide mismatch list page, and checking switches or other device types.
+* `GET /api/ddi/mac-checks?kind=ap|camera` returns every mismatched device of that kind with its findings, a count per finding, totals per verdict, and the newest `checked_at` with `stale`. A DB read; no Micetro call. Devices that could not be checked are counted, not listed.
+* **Fleet lists (added 2026-12-09):** the Cameras page gains a "DHCP doesn't match (Micetro)" status filter, and the Wireless page a "DHCP doesn't match" toggle beside "Problems only". Each narrows the navigator to the mismatched devices and shows a read-only list: device (linked), each finding in words, and the IP and MAC NetMon holds, with buttons to narrow by finding. The list is fetched once per visit, not on the page's 30 s refresh, because it changes nightly.
+
+Not in this spec: alert rules, and checking switches or other device types.
 
 ## 7. Config
 

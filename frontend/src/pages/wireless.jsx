@@ -6,6 +6,7 @@ import {
 import { SshButton } from "../ssh.jsx";
 import { ActionButton, ActionAudit } from "../actions.jsx";
 import { IssuesForDevice } from "./issues.jsx";
+import { DhcpCheckNote, DhcpMismatchList, useDhcpCheck, useDhcpMismatches } from "../dhcp_check.jsx";
 
 // Wireless APs — ZCD's AP Detail page, ported (spec 18).
 //
@@ -181,7 +182,11 @@ function NavHost({ ap, active }) {
   );
 }
 
-export function ApNavigator({ fleet, activeId }) {
+// `dhcpIds` (spec 29): the APs the nightly DHCP check flagged, or null until the
+// list loads. The DHCP filter is owned by the page, which also swaps the right
+// column to the mismatch list while it is on.
+export function ApNavigator({ fleet, activeId, dhcpIds = null, dhcpOnly = false,
+                              onDhcpOnly = () => {} }) {
   const [query, setQuery] = React.useState("");
   const [problemsOnly, setProblemsOnly] = React.useState(false);
   const [collapsed, setCollapsed] = React.useState(() => loadCollapsed());
@@ -229,12 +234,17 @@ export function ApNavigator({ fleet, activeId }) {
       </div>
       <div className="ap-nav-filter">
         <div className="seg-toggle">
-          <button type="button" className={"seg-btn" + (!problemsOnly ? " active" : "")}
-                  onClick={() => setProblemsOnly(false)}>All {totalAps}</button>
+          <button type="button" className={"seg-btn" + (!problemsOnly && !dhcpOnly ? " active" : "")}
+                  onClick={() => { setProblemsOnly(false); onDhcpOnly(false); }}>All {totalAps}</button>
           <button type="button" className={"seg-btn" + (problemsOnly ? " active" : "")}
-                  onClick={() => setProblemsOnly(true)}
+                  onClick={() => { setProblemsOnly(true); onDhcpOnly(false); }}
                   title="APs down, or degraded (XIQ and ping disagree)">
             Problems {down + degraded}
+          </button>
+          <button type="button" className={"seg-btn" + (dhcpOnly ? " active" : "")}
+                  onClick={() => { setProblemsOnly(false); onDhcpOnly(true); }}
+                  title="APs whose DHCP lease in Micetro does not match (nightly check)">
+            DHCP {dhcpIds ? dhcpIds.size : "…"}
           </button>
         </div>
       </div>
@@ -255,9 +265,10 @@ export function ApNavigator({ fleet, activeId }) {
                 .toLowerCase().includes(q))
             : all;
           if (problemsOnly) matched = matched.filter(hasProblem);
-          if ((q || problemsOnly) && matched.length === 0) return null;
+          if (dhcpOnly) matched = matched.filter((a) => !!dhcpIds && dhcpIds.has(a.id));
+          if ((q || problemsOnly || dhcpOnly) && matched.length === 0) return null;
           // A filter auto-expands every surviving site, as in ZCD.
-          const filtering = Boolean(q || problemsOnly);
+          const filtering = Boolean(q || problemsOnly || dhcpOnly);
           const expanded = filtering || !isCollapsed(site);
           const downCount = all.filter((a) => apState(a) === "down").length;
           const degCount = all.filter((a) => apState(a) === "warn").length;
@@ -946,6 +957,17 @@ export function WirelessPage({ id }) {
 
   const activeId = id ? Number(id) : null;
 
+  // Spec 29: nightly data, read once per visit (fleet list) and once per AP
+  // (the note), never on the 30s refresh. Turning the DHCP filter on shows the
+  // list; opening an AP from it shows that AP, with the navigator still
+  // filtered so the next one is a click away.
+  const dhcp = useDhcpMismatches("ap");
+  const dhcpCheck = useDhcpCheck(activeId);
+  const [dhcpOnly, setDhcpOnly] = React.useState(false);
+  const [dhcpList, setDhcpList] = React.useState(false);
+  React.useEffect(() => { setDhcpList(false); }, [activeId]);
+  const dhcpIds = dhcp?.rows ? new Set(dhcp.rows.map((r) => r.device_id)) : null;
+
   React.useEffect(() => {
     let live = true;
     getJSON("/api/meta").then((m) => live && setMeta(m)).catch(() => { /* PF link stays disabled */ });
@@ -1047,12 +1069,21 @@ export function WirelessPage({ id }) {
 
       <div className="body" data-screen-label={`AP Detail · ${activeTab}`}>
         <div className="zbx-layout">
-          <ApNavigator fleet={fleet} activeId={activeId} />
+          <ApNavigator fleet={fleet} activeId={activeId} dhcpIds={dhcpIds} dhcpOnly={dhcpOnly}
+                       onDhcpOnly={(v) => { setDhcpOnly(v); setDhcpList(v); }} />
+          {dhcpList ? (
+            <div style={{ minWidth: 0 }}>
+              <DhcpMismatchList data={dhcp} noun="APs"
+                                hrefFor={(r) => `#/wireless/${r.device_id}`} />
+            </div>
+          ) : (
           <div style={{ minWidth: 0 }}>
+            <DhcpCheckNote check={dhcpCheck} />
             {ap && activeTab === "overview" && <DeviceCard ap={ap} state={state} meta={meta} />}
             <div style={{ marginTop: ap && activeTab === "overview" ? 14 : 0 }}>{body}</div>
             {ap && <DataPanel ap={ap} loadedAt={loadedAt} onRefresh={() => setTick((n) => n + 1)} />}
           </div>
+          )}
         </div>
       </div>
     </div>

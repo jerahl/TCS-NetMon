@@ -469,3 +469,54 @@ def mac_check(
         "checked_at": at.isoformat() if at else None,
         "stale": age is None or age > MAC_CHECK_STALE_S,
     }
+
+
+@router.get("/api/ddi/mac-checks")
+def mac_checks(
+    kind: str = Query(..., pattern="^(ap|camera)$"),
+    engine: Engine = Depends(get_engine),
+    _user=Depends(require_role(Role.viewer)),
+) -> dict:
+    """Every AP or camera whose DHCP check found a mismatch (spec 29 §6).
+
+    A DB read only. ``totals`` counts every verdict so the page can say how
+    many were checked, and ``checked_at`` is the newest sweep so a list from a
+    missed night is badged stale rather than read as current.
+    """
+    rows = db.fetch_all(
+        engine,
+        "SELECT m.device_id, d.name, d.site, m.ip, m.mac, m.findings, m.scope_name, "
+        "m.checked_at FROM ddi_mac_checks m JOIN devices d ON d.id = m.device_id "
+        "WHERE m.kind = :k AND m.verdict = 'mismatch' ORDER BY d.site, d.name",
+        {"k": kind},
+    )
+    totals = {r["verdict"]: r["n"] for r in db.fetch_all(
+        engine, "SELECT verdict, COUNT(*) AS n FROM ddi_mac_checks WHERE kind = :k "
+                "GROUP BY verdict", {"k": kind})}
+    newest = db.fetch_one(engine, "SELECT MAX(checked_at) AS t FROM ddi_mac_checks "
+                                  "WHERE kind = :k", {"k": kind})
+    at = (newest or {}).get("t")
+    if isinstance(at, str):
+        at = datetime.fromisoformat(at)
+
+    counts: dict[str, int] = {}
+    out = []
+    for r in rows:
+        try:
+            findings = json.loads(r.get("findings") or "[]")
+        except ValueError:
+            findings = []
+        for f in findings:
+            counts[f.get("code")] = counts.get(f.get("code"), 0) + 1
+        c = r.get("checked_at")
+        out.append({**{k: r[k] for k in ("device_id", "name", "site", "ip", "mac", "scope_name")},
+                    "findings": findings,
+                    "checked_at": c.isoformat() if hasattr(c, "isoformat") else c})
+    age = (datetime.now(timezone.utc).replace(tzinfo=None) - at).total_seconds() if at else None
+    return {
+        "kind": kind, "rows": out, "counts": counts,
+        "totals": {"ok": totals.get("ok", 0), "mismatch": totals.get("mismatch", 0),
+                   "unknown": totals.get("unknown", 0)},
+        "checked_at": at.isoformat() if at else None,
+        "stale": age is None or age > MAC_CHECK_STALE_S,
+    }
