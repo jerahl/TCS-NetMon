@@ -61,6 +61,12 @@ _GUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
 TASK_UPDATE_HARDWARE = "UpdateHardware"
 
 
+#: Alarm Manager state level for Closed (``/alarmStates``: New 1, In progress
+#: 4, On hold 9, Closed 11 — the built-in levels, stable across installs).
+ALARM_STATE_CLOSED = 11
+ALARM_PAGE_SIZE = 500
+
+
 def _items(resp: dict) -> list[dict]:
     """Milestone collections wrap in {array:[...]} or {data:[...]}; be lenient."""
     for key in ("array", "data"):
@@ -265,6 +271,31 @@ class MilestoneClient:
             data = await self._get(client, "/api/rest/v1/sites")
         rows = _items(data)
         return rows[0] if rows else {}
+
+    async def open_alarms(self, page_size: int = ALARM_PAGE_SIZE,
+                          max_pages: int = 10) -> tuple[list[dict], bool]:
+        """Alarms Milestone does not report as Closed, newest first (spec 28).
+
+        Returns ``(alarms, truncated)``. Paged with ``orderBy=desc:'time'`` and
+        filtered HERE, not with a query filter: the Alarms API silently ignores
+        a filter parameter it does not recognise, so a wrong guess would return
+        everything while looking filtered. ``truncated`` is True when
+        ``max_pages`` ran out before an empty page — the caller reports it
+        rather than treating a partial list as the whole one. GET only.
+        """
+        out: list[dict] = []
+        truncated = True
+        async with await self._mkclient() as client:
+            for page in range(max(1, max_pages)):
+                rows = _items(await self._get(
+                    client, f"/api/rest/v1/alarms?page={page}&size={page_size}"
+                            "&orderBy=desc:'time'"))
+                out += [a for a in rows
+                        if ((a.get("state") or {}).get("level")) != ALARM_STATE_CLOSED]
+                if len(rows) < page_size:
+                    truncated = False
+                    break
+        return out, truncated
 
     async def license_details(self) -> list[dict]:
         """Per-licence-type activation counts.

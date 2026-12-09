@@ -147,10 +147,17 @@ export function SurveillancePage({ query = {} }) {
     { id: "overview", label: "Overview" },
     { id: "sites", label: "Sites", badge: sites ? String(sites.length) : "" },
     { id: "servers", label: "Recording Servers", badge: fmtN(summary.servers_total),
-      kind: rsAllUp ? "" : "err" },
+      // A recorder left on an older XProtect release (spec 28 §2) is a warning,
+      // not an outage — it never outranks a recorder that is down.
+      kind: !rsAllUp ? "err" : summary.servers_version_behind ? "warn" : "" },
     { id: "storage", label: "Storage" },
-    { id: "alarms", label: "Alarms", badge: alarms ? fmtN(alarms.length) : "",
-      kind: alarmCrit > 0 ? "err" : alarms && alarms.length ? "warn" : "" },
+    // NetMon's own surveillance alerts plus Milestone's open Alarm Manager
+    // alarms (spec 28) — both live on this tab, so the badge counts both, and
+    // an open High-priority Milestone alarm is as red as a critical alert.
+    { id: "alarms", label: "Alarms",
+      badge: alarms ? fmtN(alarms.length + num(summary.milestone_alarms_open)) : "",
+      kind: alarmCrit > 0 || num(summary.milestone_alarms_high) > 0 ? "err"
+        : (alarms && alarms.length) || num(summary.milestone_alarms_open) ? "warn" : "" },
     { id: "evidence", label: "Evidence Lock" },
     // Last, and only for an admin. It is the one tab here that can change a
     // camera rather than describe one, so it does not sit between two reading
@@ -222,16 +229,26 @@ export function SurveillancePage({ query = {} }) {
                     value={summary.servers_up} unit={`/ ${summary.servers_total}`}
                     severity={rsAllUp ? undefined : "crit"}
                     sub={summary.servers_total === 0 ? "none linked yet"
-                      : rsAllUp ? "all online" : `${summary.servers_down} not up`}
-                    subTone={rsAllUp ? "ok" : "err"} />
+                      : !rsAllUp ? `${summary.servers_down} not up`
+                      : summary.servers_version_behind
+                        ? `all online · ${summary.servers_version_behind} on an older release`
+                        : "all online"}
+                    subTone={rsAllUp ? (summary.servers_version_behind ? "warn" : "ok") : "err"} />
           <StatCell label="Active alarms" source="netmon"
                     value={alarms ? alarms.length : null}
                     severity={alarmCrit > 0 ? "crit" : undefined}
                     sub={!alarms ? "loading"
-                      : alarms.length === 0 ? "no open alerts"
-                      : [alarmCrit ? `${alarmCrit} critical` : null,
-                         alarmWarn ? `${alarmWarn} warning` : null].filter(Boolean).join(" · ")}
-                    subTone={alarmCrit > 0 ? "err" : alarms && alarms.length ? "warn" : "ok"} />
+                      : [alarms.length === 0 ? "no open alerts" : null,
+                         alarmCrit ? `${alarmCrit} critical` : null,
+                         alarmWarn ? `${alarmWarn} warning` : null,
+                         // Milestone's own Alarm Manager (spec 28), named so the
+                         // two lists are never read as one number.
+                         num(summary.milestone_alarms_open)
+                           ? `${summary.milestone_alarms_open} open in Milestone`
+                             + (num(summary.milestone_alarms_high) ? ` (${summary.milestone_alarms_high} high)` : "")
+                           : null].filter(Boolean).join(" · ")}
+                    subTone={alarmCrit > 0 || num(summary.milestone_alarms_high) > 0 ? "err"
+                      : (alarms && alarms.length) || num(summary.milestone_alarms_open) ? "warn" : "ok"} />
           {/* Nothing NetMon can reach measures whether a camera is actually
               writing to disk: ESS recording events are motion-triggered, and
               consumed disk space needs WinRM. This used to read a Milestone
@@ -262,11 +279,12 @@ export function SurveillancePage({ query = {} }) {
                      }} />
       )}
       {tab === "sites" && <SitesTab sites={sites} context={context} />}
-      {tab === "servers" && <><ServersTab rows={servers} /><HardwareCard /></>}
+      {tab === "servers" && <><ServersTab rows={servers} managementVersion={summary.version} /><HardwareCard /></>}
       {tab === "storage" && <StorageTab summary={summary} context={context} />}
-      {tab === "alarms" && (
+      {tab === "alarms" && (<>
+        <MilestoneAlarmsCard />
         <AlarmsTab rows={alarms} onChanged={() => loadRef.current && loadRef.current()} />
-      )}
+      </>)}
       {tab === "evidence" && <EvidenceLockTab />}
       {tab === "firmware" && (role === "admin"
         ? <CameraOpsTab pick />
@@ -801,15 +819,17 @@ export function SitesTab({ sites, context }) {
   );
 }
 
-export function ServersTab({ rows }) {
+export function ServersTab({ rows, managementVersion }) {
   if (!rows) return <Loading what="recording servers" />;
   // Bars scaled to the biggest recorder, for the same reason as the Sites tab:
   // configured capacity has no percentage to be a fraction of, so the bar
   // compares recorders to each other and says "configured" in words.
   const maxGb = Math.max(0, ...rows.map((r) => Number(r.storage_total_gb) || 0));
+  const behind = rows.filter((r) => r.version_behind).length;
   return (
     <Card title="Recording servers" source="milestone"
-          kicker={`${rows.length} recording server(s)`}>
+          kicker={`${rows.length} recording server(s)`
+                  + (behind ? ` · ${behind} on an older XProtect release` : "")}>
       {rows.length === 0 ? <div className="msg">No recording servers cached.</div> : (
         <table className="grid nvr-tbl">
           <thead><tr><th></th><th>Server</th><th>Site</th><th>Cameras</th><th>Recording</th>
@@ -838,7 +858,13 @@ export function ServersTab({ rows }) {
                   <span className="dim"> used —</span>
                 </td>
                 <td className="mono dim">{s.retention_days ? `${s.retention_days}d` : "—"}</td>
-                <td className="mono dim">{s.version || "—"}</td>
+                <td className="mono dim">{s.version || "—"}
+                  {s.version_behind && (
+                    <div><span className="state-pill warn"
+                               title={"This recorder's XProtect release differs from the "
+                                 + "management server's (" + (managementVersion || "unknown")
+                                 + ") — the upgrade did not reach it."}>
+                      older release</span></div>)}</td>
               </tr>
             ))}
           </tbody>
@@ -959,6 +985,81 @@ export function HardwareCard() {
       <div className="msg" style={{ fontSize: 11, marginTop: 10 }}>
         The system event log is shown for context and never raises an alert: it is a
         log, not a state, and Critical entries years old are normal there.
+      </div>
+    </Card>
+  );
+}
+
+// Milestone's own Alarm Manager (spec 28). Read-only on purpose: acknowledging,
+// assigning and closing happen in the Smart Client, next to the video, and a
+// second place to close a weapon-detection alarm is a second place to close
+// one without looking at it.
+const PRIO_TONE = { 1: "err", 2: "warn" };
+export function MilestoneAlarmsCard({ data: dataProp }) {
+  const [data, setData] = React.useState(dataProp || null);
+  const [err, setErr] = React.useState(null);
+  React.useEffect(() => {
+    if (dataProp) return undefined;
+    let live = true;
+    const load = () => getJSON("/api/surveillance/milestone-alarms")
+      .then((r) => { if (live) { setData(r); setErr(null); } })
+      .catch((e) => live && setErr(e));
+    load();
+    const t = setInterval(load, 60000);  // the collector reads every ~2 min
+    return () => { live = false; clearInterval(t); };
+  }, [dataProp]);
+  if (err) return <ErrorMsg error={err} />;
+  if (!data) return <Loading what="Milestone alarms" />;
+  const rows = data.rows || [];
+  const high = rows.filter((r) => r.priority_level === 1).length;
+  const unassigned = rows.filter((r) => !r.assigned_to).length;
+  const readAge = ageOf(data.read_at);
+  return (
+    <Card title="Milestone alarms" source="milestone"
+          kicker={[`${rows.length} open`, high ? `${high} high` : null,
+                   unassigned ? `${unassigned} unassigned` : null,
+                   readAge ? `read ${readAge} ago` : "not read yet"].filter(Boolean).join(" · ")}>
+      {(data.degraded || data.truncated) && (
+        <div className="msg" style={{ fontSize: 11, marginBottom: 8 }}>
+          {data.degraded && <div><span className="state-pill warn">stale</span> The last
+            read of Milestone's alarms failed; this is the list from {readAge || "an earlier"} ago.</div>}
+          {data.truncated && <div><span className="state-pill warn">partial</span> More open
+            alarms exist than NetMon reads per cycle; these are the newest
+            (<span className="mono">[milestone] alarms_max_pages</span>).</div>}
+        </div>
+      )}
+      {rows.length === 0 ? (
+        <div className="msg">{data.read_at ? "No open alarms in Milestone."
+          : "Milestone alarms have not been read yet."}</div>
+      ) : (
+        <table className="grid">
+          <thead><tr><th>Priority</th><th>State</th><th>Alarm</th><th>Camera</th>
+                     <th>Raised</th><th>Assigned to</th><th>#</th></tr></thead>
+          <tbody>
+            {rows.map((a) => (
+              <tr key={a.id} className={a.priority_level === 1 ? "row-err" : ""}>
+                <td><span className={"state-pill " + (PRIO_TONE[a.priority_level] || "")}>
+                  {a.priority_name || "—"}</span></td>
+                <td>{a.state_name || "—"}</td>
+                <td>{a.name || "—"}
+                  {a.message && a.message !== a.name &&
+                    <div className="dim" style={{ fontSize: 11 }}>{a.message}</div>}</td>
+                <td>{a.device_id
+                  ? <a href={`#/camera/${a.device_id}`}>{a.camera_name || a.source_name}</a>
+                  : <span className="dim">{a.source_name || "—"}</span>}
+                  {a.site && <div className="dim" style={{ fontSize: 11 }}>{a.site}</div>}</td>
+                <td className="mono" title={a.alarm_time || ""}>
+                  {ageOf(a.alarm_time) ? `${ageOf(a.alarm_time)} ago` : "—"}</td>
+                <td>{a.assigned_to || <span className="dim">nobody</span>}</td>
+                <td className="mono dim">{a.local_id ?? ""}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <div className="msg" style={{ fontSize: 11, marginTop: 10 }}>
+        Milestone's Alarm Manager, read-only. Acknowledge, assign and close these in the
+        Smart Client, where the video is; the list here follows within a cycle.
       </div>
     </Card>
   );

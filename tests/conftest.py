@@ -751,6 +751,17 @@ CREATE TABLE server_hardware (
 """
 
 
+MILESTONE_ALARMS_DDL_SQLITE = """
+CREATE TABLE milestone_alarms (
+    id TEXT PRIMARY KEY, local_id INTEGER, name TEXT, message TEXT,
+    source_name TEXT, camera_id TEXT, device_id INTEGER, state_level INTEGER,
+    state_name TEXT, priority_level INTEGER, priority_name TEXT,
+    category_name TEXT, assigned_to TEXT, alarm_time TIMESTAMP,
+    last_updated TIMESTAMP, updated_at TIMESTAMP
+)
+"""
+
+
 def create_core_tables(engine) -> None:
     """Create the tables the poller / collectors / engine / API touch (SQLite)."""
     from sqlalchemy import text
@@ -784,6 +795,7 @@ def create_core_tables(engine) -> None:
             DDI_SCOPES_DDL_SQLITE,
             RECORDING_SERVERS_DDL_SQLITE,
             SERVER_HARDWARE_DDL_SQLITE,
+            MILESTONE_ALARMS_DDL_SQLITE,
             CAMERAS_DDL_SQLITE,
             CAMERA_GROUPS_DDL_SQLITE,
             CAMERA_GROUP_MEMBERS_DDL_SQLITE,
