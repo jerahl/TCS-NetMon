@@ -269,6 +269,30 @@ class MicetroClient:
         """``GET /dhcpScopes`` — scopes with ``utilizationPercentage``."""
         return await self._drain("/dhcpScopes", "dhcpScopes", limit_total=limit_total)
 
+    async def scope_leases(self, scope_ref: str) -> list[dict]:
+        """``GET /dhcpScopes/{ref}/leases`` — the scope's leases (spec 29).
+
+        Each lease carries ``mac``, ``address``, ``name`` and ``lease`` (an
+        expiry such as ``12/14/2026 7:06:40 PM``, or ``NEVER EXPIRES``).
+        """
+        if not scope_ref:
+            raise MicetroError("scope_leases needs a scope ref")
+        return await self._drain(f"/{self._ref_path(scope_ref, 'dhcpScopes')}/leases",
+                                 "dhcpLeases")
+
+    async def scope_reservations(self, scope_ref: str) -> list[dict]:
+        """``GET /dhcpScopes/{ref}/dhcpReservations`` (spec 29).
+
+        Each reservation carries ``clientIdentifier`` (the MAC), ``addresses``
+        and ``name``. There is no global ``/dhcpReservations`` on this build
+        (HTTP 400, code 5001, probed 2026-12-09), so it is read per scope.
+        """
+        if not scope_ref:
+            raise MicetroError("scope_reservations needs a scope ref")
+        return await self._drain(
+            f"/{self._ref_path(scope_ref, 'dhcpScopes')}/dhcpReservations",
+            "dhcpReservations")
+
     # --- on-demand lookups (no schedule; spec 21 §7b) ------------------------
 
     async def ipam_record(self, ip: str) -> dict:

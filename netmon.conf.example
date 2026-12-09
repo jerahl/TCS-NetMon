@@ -412,6 +412,17 @@ max_records = 60000
 max_ranges = 2000
 scope_warn_pct = 85
 scope_crit_pct = 95
+#
+# --- nightly AP/camera DHCP MAC check (spec 29) ------------------------------
+# The one scheduled Micetro task (owner, 2026-12-09). Reads every scope's leases
+# and reservations (~523 GETs, under a minute) and compares them with the MAC
+# XIQ/Milestone report for each AP and camera at its IP. Mismatches show on the
+# device page. Needs enabled = true above; takes effect on restart.
+# mac_check_hour is the local hour (0-23) the sweep runs; mac_check_concurrency
+# is how many scopes are read in parallel.
+mac_check_enabled = false
+mac_check_hour = 2
+mac_check_concurrency = 4
 
 [engine]
 # Alert engine (Phase 6). Evaluates alert_rules against device_state.
