@@ -21,6 +21,7 @@ export * as helpdesk from "./src/helpdesk.jsx";
 export * as problems from "./src/pages/problems.jsx";
 export * as triage from "./src/pages/triage.jsx";
 export * as hdDash from "./src/pages/helpdesk_dash.jsx";
+export * as dhcpCheck from "./src/dhcp_check.jsx";
 export { default as React } from "react";
 export { renderToString } from "react-dom/server";
 `;
@@ -38,7 +39,7 @@ const require = createRequire(import.meta.url);
 const mod = { exports: {} };
 new Function("module", "exports", "require", res.outputFiles[0].text)(mod, mod.exports, require);
 const { surveillance: S, cameraDetail: D, cameras: C, cameraSnapshot: SNAP,
-        netmonStatus: NS, cameraOps: OPS, automation: AUTO, wireless: W, tickets: TK, helpdesk: HDK, problems: PRB, primitives: P, React,
+        netmonStatus: NS, cameraOps: OPS, automation: AUTO, dhcpCheck: DHCP, wireless: W, tickets: TK, helpdesk: HDK, problems: PRB, primitives: P, React,
         triage: TRI, hdDash: HDD, renderToString } = mod.exports;
 // Dashboard / board responses produced by netmon.helpdesk_stats itself
 // (scripts/helpdesk_fixtures.py), so the views are checked against real shapes.
@@ -702,6 +703,47 @@ const cases = [
      if (!html.includes("stale") || !html.includes("partial")) {
        throw new Error("a failed or capped read must say so");
      }
+   }],
+  // ─── spec 29: DHCP MAC check note ───────────────────────────────────────
+  ["DhcpCheckNote · camera IP leased to another MAC, reserved elsewhere", DHCP.DhcpCheckNote, {
+    check: { checked: true, verdict: "mismatch", kind: "camera", ip: "10.108.18.100",
+      mac: "00:07:5f:b1:4e:28", scope_name: "10.108.18.0/24", stale: false,
+      checked_at: new Date(Date.now() - 3600e3).toISOString(),
+      findings: [
+        { code: "ip_other_mac", detail: "DHCP has 10.108.18.100 assigned to 00:07:5f:00:00:01 (cam-x)" },
+        { code: "reserved_elsewhere", detail: "This MAC is reserved for 10.108.18.55" }] } },
+   (html) => {
+     const text = html.replace(/<!-- -->/g, "").replace(/&#x27;/g, "'");
+     if (!text.includes("DHCP doesn't match")) throw new Error("mismatch not headlined");
+     if (!text.includes("IP assigned to another MAC") || !text.includes("MAC reserved on another IP")) {
+       throw new Error("each finding must be named");
+     }
+     if (!text.includes("00:07:5f:b1:4e:28 at 10.108.18.100")) throw new Error("NetMon's side not shown");
+     if (/<button/.test(html)) throw new Error("the DHCP note is read-only");
+   }],
+  ["DhcpCheckNote · a matching check draws nothing", DHCP.DhcpCheckNote, {
+    check: { checked: true, verdict: "ok", findings: [], stale: false,
+             checked_at: new Date().toISOString() } },
+   (html) => { if (html !== "") throw new Error("a matching check still drew a note"); }],
+  ["DhcpCheckNote · never checked draws nothing", DHCP.DhcpCheckNote, {
+    check: { checked: false } },
+   (html) => { if (html !== "") throw new Error("an unchecked device drew a note"); }],
+  ["DhcpCheckNote · unreadable scope is incomplete, not a mismatch", DHCP.DhcpCheckNote, {
+    check: { checked: true, verdict: "unknown", ip: "10.1.1.1", mac: "aa:bb:cc:dd:ee:ff",
+      stale: true, checked_at: new Date(Date.now() - 3 * 86400e3).toISOString(),
+      findings: [{ code: "scope_unread", detail: "Micetro scope X could not be read" }] } },
+   (html) => {
+     const text = html.replace(/<!-- -->/g, "").replace(/&#x27;/g, "'");
+     if (text.includes("doesn't match")) throw new Error("unknown shown as a mismatch");
+     if (!text.includes("incomplete") || !text.includes("stale")) throw new Error("unknown/stale not said");
+   }],
+  ["CameraDetailView · DHCP note rendered above the tabs' content", D.CameraDetailView, {
+    cam: CAM({ state: {} }), meta: {}, alerts: [],
+    dhcp: { checked: true, verdict: "mismatch", ip: "10.32.18.4", mac: "aa:bb:cc:dd:ee:ff",
+      stale: false, checked_at: new Date().toISOString(),
+      findings: [{ code: "no_reservation", detail: "No DHCP reservation for this MAC at 10.32.18.4" }] } },
+   (html) => {
+     if (!html.includes("No DHCP reservation")) throw new Error("camera page dropped the DHCP note");
    }],
   // ─── S6: Sites / Storage / Alarms actions / Evidence Lock ──────────────
   ["SitesTab · a school in trouble beside a clean one", S.SitesTab, {

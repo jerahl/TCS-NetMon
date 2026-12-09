@@ -484,3 +484,12 @@ of them.
 - **Config:** `[micetro] enabled, url, username, password, verify_ssl,
   deep_scan, lookup_concurrency, cache_ttl_s, sweep_addresses, sweep_scopes,
   page_size, max_records, max_ranges, scope_warn_pct, scope_crit_pct`.
+
+### Nightly DHCP MAC check (`ddi_mac_check.py`, spec 29)
+
+The one scheduled Micetro task, behind `[micetro] mac_check_enabled` (default off).
+
+* **Endpoints (GET only):** `/dhcpScopes`, then per scope `/dhcpScopes/{ref}/leases` and `/dhcpScopes/{ref}/dhcpReservations`. About 523 requests, under a minute. No per-device calls. There is no global `/dhcpReservations` on this build (HTTP 400, code 5001).
+* **Cadence:** ticks hourly and sweeps at `mac_check_hour` (default 02:00 local) when the last sweep is over 12 hours old, or straight away if none has run. `python -m netmon.collectors.ddi_mac_check --once` sweeps immediately.
+* **Writes:** `ddi_mac_checks` (migration 046), replace-on-refresh after a successful sweep.
+* **Failure modes:** a failed `/dhcpScopes` fails the sweep into `collector_health` (`ddi_mac_check`) and keeps the last results. A scope that fails to read makes only the devices in it `unknown`; it is never reported as a mismatch.

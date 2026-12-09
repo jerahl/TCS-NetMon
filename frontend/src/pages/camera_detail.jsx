@@ -6,6 +6,7 @@ import {
 import { ActionButton } from "../actions.jsx";
 import { CameraPreview } from "./camera_snapshot.jsx";
 import { ageOf } from "../format.js";
+import { DhcpCheckNote, useDhcpCheck } from "../dhcp_check.jsx";
 
 // Camera detail — ZCD's `tcs.camera.view` layout (spec 20 S5), filled with live
 // data.
@@ -65,6 +66,7 @@ export function CameraDetailPage({ id, embedded = false, query = {} }) {
   const [meta, setMeta] = React.useState(null);
   const [alerts, setAlerts] = React.useState(null);
   const [error, setError] = React.useState(null);
+  const dhcp = useDhcpCheck(id);
 
   React.useEffect(() => {
     let live = true;
@@ -105,7 +107,7 @@ export function CameraDetailPage({ id, embedded = false, query = {} }) {
   if (error) return <ErrorMsg error={error} />;
   if (!cam) return <Loading what={`camera ${id}`} />;
   return <CameraDetailView cam={cam} meta={meta} alerts={alerts} embedded={embedded}
-                           tab={tab} onTab={setTab} />;
+                           tab={tab} onTab={setTab} dhcp={dhcp} />;
 }
 
 // The render half, split from the fetching half so it can be rendered with
@@ -114,7 +116,7 @@ export function CameraDetailPage({ id, embedded = false, query = {} }) {
 // reached production on the Surveillance page. A component that only ever
 // renders after a fetch cannot be checked that way.
 export function CameraDetailView({ cam, meta, alerts, embedded = false,
-                                   tab = "overview", onTab }) {
+                                   tab = "overview", onTab, dhcp = null }) {
   // Controlled by the page (which keeps the tab in the URL); self-managed when
   // rendered without an `onTab`, which is how the render check drives it.
   const [localTab, setLocalTab] = React.useState(tab);
@@ -170,6 +172,9 @@ export function CameraDetailView({ cam, meta, alerts, embedded = false,
       />
 
       <Tabs tabs={TABS} active={active} onChange={pick} />
+
+      {/* Spec 29: shown above every tab — a DHCP conflict is not a tab's detail. */}
+      <DhcpCheckNote check={dhcp} />
 
       {/* ZCD's `320px 1fr`: preview and physical facts pinned on the left, the
           tab's content on the right. */}

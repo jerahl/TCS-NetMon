@@ -4,6 +4,7 @@ import { Card, Badge, Loading, ErrorMsg, sevColor } from "../primitives.jsx";
 import { SshButton } from "../ssh.jsx";
 import { ActionButton, ActionAudit } from "../actions.jsx";
 import { IssuesForDevice } from "./issues.jsx";
+import { DhcpCheckNote, useDhcpCheck } from "../dhcp_check.jsx";
 
 // Device detail (AP / switch / any): registry fields + live state; APs get
 // the Phase 10.2 wireless sections (detail KV, radios, clients) from
@@ -17,6 +18,7 @@ export function ApDetailPage({ id, embedded = false }) {
   const [wireless, setWireless] = React.useState(null);
   const [meta, setMeta] = React.useState(null);
   const [error, setError] = React.useState(null);
+  const dhcp = useDhcpCheck(id);
 
   React.useEffect(() => {
     let live = true;
@@ -117,6 +119,7 @@ export function ApDetailPage({ id, embedded = false }) {
       </div>
 
       <IssuesForDevice deviceId={device.id} deviceName={device.name} />
+      {device.device_type === "ap" && <DhcpCheckNote check={dhcp} />}
 
       <Card title="Registry">
         <table className="grid kv">

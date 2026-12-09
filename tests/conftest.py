@@ -927,6 +927,15 @@ CREATE TABLE server_hardware (
 """
 
 
+DDI_MAC_CHECKS_DDL_SQLITE = """
+CREATE TABLE ddi_mac_checks (
+    device_id INTEGER PRIMARY KEY, kind TEXT NOT NULL, ip TEXT, mac TEXT,
+    verdict TEXT NOT NULL, findings TEXT, scope_name TEXT,
+    checked_at TIMESTAMP NOT NULL, updated_at TIMESTAMP
+)
+"""
+
+
 MILESTONE_ALARMS_DDL_SQLITE = """
 CREATE TABLE milestone_alarms (
     id TEXT PRIMARY KEY, local_id INTEGER, name TEXT, message TEXT,
@@ -969,6 +978,7 @@ def create_core_tables(engine) -> None:
             PF_NODES_DDL_SQLITE,
             DDI_ADDRESSES_DDL_SQLITE,
             DDI_SCOPES_DDL_SQLITE,
+            DDI_MAC_CHECKS_DDL_SQLITE,
             RECORDING_SERVERS_DDL_SQLITE,
             SERVER_HARDWARE_DDL_SQLITE,
             MILESTONE_ALARMS_DDL_SQLITE,
