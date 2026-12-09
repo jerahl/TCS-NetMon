@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import httpx
 
 from netmon import db
-from netmon.api.ddi import mac_check
+from netmon.api.ddi import mac_check, mac_checks
 from netmon.collectors.ddi_mac_check import (DdiMacCheckCollector, ScopeIndex, evaluate,
                                              lease_current, sweep_due)
 from netmon.collectors.micetro_client import MicetroClient, MicetroError
@@ -287,6 +287,24 @@ def test_api_returns_the_stored_check_and_flags_staleness(tmp_path):
                   {"t": real_now - timedelta(hours=40)})
     assert mac_check(3, engine=e, _user=None)["stale"] is True
     assert mac_check(99, engine=e, _user=None) == {"device_id": 99, "checked": False}
+
+
+def test_fleet_list_returns_only_mismatches_of_one_kind(tmp_path):
+    e = _engine(tmp_path)
+    asyncio.run(_collector(e, FakeMicetro(), datetime.utcnow()).run_once())
+    cams = mac_checks(kind="camera", engine=e, _user=None)
+    assert [r["name"] for r in cams["rows"]] == ["cam-2"]
+    assert cams["rows"][0]["findings"][0]["code"] == "not_in_dhcp"
+    assert cams["counts"] == {"not_in_dhcp": 1}
+    assert cams["totals"] == {"ok": 1, "mismatch": 1, "unknown": 0}
+    assert cams["stale"] is False and cams["checked_at"]
+    aps = mac_checks(kind="ap", engine=e, _user=None)
+    assert aps["rows"] == [] and aps["totals"]["ok"] == 1
+
+
+def test_fleet_list_before_any_sweep_is_stale_and_empty(tmp_path):
+    out = mac_checks(kind="ap", engine=_engine(tmp_path), _user=None)
+    assert out["rows"] == [] and out["checked_at"] is None and out["stale"] is True
 
 
 # -------------------------------------------------------------- app wiring ---

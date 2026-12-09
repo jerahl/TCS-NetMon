@@ -6,6 +6,7 @@ import { CamThumb } from "./camera_snapshot.jsx";
 import { CameraOpsTab } from "./camera_ops.jsx";
 import { RunTrail, DECISION_COLOR } from "./automation.jsx";
 import { ageOf } from "../format.js";
+import { DhcpMismatchList, useDhcpMismatches } from "../dhcp_check.jsx";
 
 // Cameras — the camera fleet as its own page, navigated by Milestone's own
 // group tree (spec 20 S3, owner-directed 2026-09-07).
@@ -47,6 +48,7 @@ export const STATUS_FILTERS = [
   ["stale", "Milestone status stale"],
   ["up", "Up"],
   ["no_view", "Not in any Smart Client view"],
+  ["dhcp", "DHCP doesn't match (Micetro)"],
 ];
 
 // Sort orders for the navigator and the wall. "Not in a view first" puts the
@@ -78,8 +80,10 @@ export function camCompare(sort) {
 
 // Does a camera match one filter value? `problems` is the union of every tier
 // that is not plainly up, plus blind — the question an operator actually asks.
-export function matchesStatus(cam, status) {
+export function matchesStatus(cam, status, dhcpIds = null) {
   if (!status) return true;
+  // Spec 29: the nightly DHCP check's mismatches. Unknown until the list loads.
+  if (status === "dhcp") return !!dhcpIds && dhcpIds.has(cam.device_id);
   if (status === "no_view") return notInView(cam);
   const blind = cam.source_status === "blind";
   if (status === "blind") return blind;
@@ -236,6 +240,8 @@ export function CamerasPage({ id, query = {} }) {
   // enforces the same floor, so this is about not showing an admin surface to
   // someone who would only be refused.
   const [role, setRole] = React.useState(null);
+  // Nightly data (spec 29), so read once per visit, not on the refresh cycle.
+  const dhcp = useDhcpMismatches("camera");
 
   React.useEffect(() => {
     let live = true;
@@ -314,7 +320,7 @@ export function CamerasPage({ id, query = {} }) {
                  collapsed={collapsed} onToggle={toggle} onAllCollapsed={setAllCollapsed}
                  status={status} onStatus={setStatus}
                  sort={sort} onSort={setSort} automation={automation}
-                 q={q} onQ={setQ} role={role} />
+                 q={q} onQ={setQ} role={role} dhcp={dhcp} />
   );
 }
 
@@ -323,14 +329,16 @@ export function CamerasPage({ id, query = {} }) {
 // exercised at build time, which is how "usedKnown is not defined" shipped.
 export function CamerasView({ groups, cams, activeId, collapsed, onToggle, onAllCollapsed,
                               status = "", onStatus, sort = "name", onSort = () => {},
-                              q, onQ, query = {}, role = null, automation = null }) {
+                              q, onQ, query = {}, role = null, automation = null,
+                              dhcp = null }) {
   const n = (v) => Number(v) || 0;
   const needle = (q || "").trim().toLowerCase();
   const isProblem = (c) => c.source_status === "blind"
     || (c.reachability && c.reachability !== "up");
 
+  const dhcpIds = dhcp?.rows ? new Set(dhcp.rows.map((r) => r.device_id)) : null;
   const shown = cams.filter((c) =>
-    matchesStatus(c, status)
+    matchesStatus(c, status, dhcpIds)
     && (!needle || `${c.name} ${c.site || ""} ${c.model || ""} ${c.ip || ""} ${c.mac || ""}`
         .toLowerCase().includes(needle)));
   const compare = camCompare(sort);
@@ -432,6 +440,7 @@ export function CamerasView({ groups, cams, activeId, collapsed, onToggle, onAll
                   {label}{v === "problems" ? ` (${problems})` : ""}
                   {v === "stale" ? ` (${staleCams.length})` : ""}
                   {v === "no_view" ? (viewsKnown ? ` (${unwatched})` : " (not collected yet)") : ""}
+                  {v === "dhcp" && dhcpIds ? ` (${dhcpIds.size})` : ""}
                 </option>
               ))}
             </select>
@@ -492,6 +501,11 @@ export function CamerasView({ groups, cams, activeId, collapsed, onToggle, onAll
           ) : (
             <React.Fragment>
             {status === "problems" && <AutomationResults rows={shown} runs={automation} />}
+            {status === "dhcp" && (
+              <DhcpMismatchList data={dhcp} noun="cameras"
+                                rows={new Set(shown.map((c) => c.device_id))}
+                                hrefFor={(r) => `#/cameras/${r.device_id}`} />
+            )}
             <ThumbnailWall rows={shown} total={cams.length} problems={problems}
                            onProblems={() => onStatus("problems")}
                            resetKey={`${status}|${q || ""}`} />
