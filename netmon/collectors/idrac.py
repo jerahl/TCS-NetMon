@@ -1,7 +1,8 @@
 """iDRAC collector — recorder hardware health (spec 27; dimension `hardware`).
 
 Polls the iDRAC9 of each Milestone recording server over Redfish (GET only),
-matches it to the recorder by the OS hostname the iDRAC reports, and writes:
+matches it to the recorder by the OS hostname the iDRAC reports (or the
+``[idrac] map`` pin for that address), and writes:
 
   * ``server_hardware``  descriptive facts + ``detail`` JSON (replace-on-refresh)
   * ``device_state``     dimension ``hardware`` = ok | degraded | critical | blind
@@ -184,9 +185,27 @@ def _norm(name: str | None) -> str:
     return (name or "").strip().lower().rstrip(".")
 
 
+# Windows caps the NetBIOS computer name at 15 characters, and the iDRAC can
+# report that truncated name (ARC-DVR-MILESTO for ARC-DVR-MILESTONE).
+NETBIOS_MAX = 15
+
+
+def parse_map(raw: str) -> dict[str, str]:
+    """``[idrac] map``: ``host = recorder`` pairs, comma / newline separated.
+    Pins an iDRAC to a recorder when the hostname it reports is blank or wrong."""
+    out: dict[str, str] = {}
+    for part in re.split(r"[,\n]+", raw or ""):
+        if "=" in part:
+            host, name = (x.strip() for x in part.split("=", 1))
+            if host and name:
+                out[host] = name
+    return out
+
+
 def match_recorder(reported: str | None, registry: list[dict]) -> int | None:
     """Full-name match on recording_servers.hostname / devices.name, then the
-    short name. Ambiguous short names match nothing — never guess."""
+    short name, then a 15-character NetBIOS-truncated short name as a prefix.
+    Ambiguous names match nothing — never guess."""
     full = _norm(reported)
     if not full:
         return None
@@ -194,8 +213,11 @@ def match_recorder(reported: str | None, registry: list[dict]) -> int | None:
         if full in (_norm(r.get("hostname")), _norm(r.get("name"))):
             return int(r["id"])
     short = full.split(".")[0]
-    hits = {int(r["id"]) for r in registry
-            for n in (r.get("hostname"), r.get("name")) if n and _norm(n).split(".")[0] == short}
+    shorts = [(int(r["id"]), _norm(n).split(".")[0])
+              for r in registry for n in (r.get("hostname"), r.get("name")) if n]
+    hits = {i for i, n in shorts if n == short}
+    if not hits and len(short) == NETBIOS_MAX:
+        hits = {i for i, n in shorts if len(n) > NETBIOS_MAX and n.startswith(short)}
     return hits.pop() if len(hits) == 1 else None
 
 
@@ -209,10 +231,12 @@ class IdracCollector(Collector):
     name = "idrac"
 
     def __init__(self, engine: Engine, client: IdracClient, hosts: list[str],
-                 interval_s: float = 600.0, concurrency: int = 4) -> None:
+                 interval_s: float = 600.0, concurrency: int = 4,
+                 pins: dict[str, str] | None = None) -> None:
         super().__init__(engine)
         self.client = client
         self.hosts = hosts
+        self.pins = pins or {}
         self.interval_s = interval_s
         self.timeout_s = max(120.0, interval_s * 0.8)
         self.concurrency = max(1, concurrency)
@@ -228,7 +252,8 @@ class IdracCollector(Collector):
                              verify_ssl=_truthy(s.get("verify_ssl", "false")),
                              timeout=float(s.get("timeout_s") or 20))
         return cls(engine, client, hosts, interval_s=float(s.get("interval_s") or 600),
-                   concurrency=int(s.get("concurrency") or 4))
+                   concurrency=int(s.get("concurrency") or 4),
+                   pins=parse_map(s.get("map", "")))
 
     def _registry(self) -> list[dict]:
         return db.fetch_all(
@@ -262,10 +287,14 @@ class IdracCollector(Collector):
                     write_state(self.engine, known[host], DIMENSION, "blind", "warn", SOURCE)
                 continue
             rec = parse(raw)
-            device_id = match_recorder(rec["reported_hostname"], registry)
+            pin = self.pins.get(host)
+            device_id = match_recorder(pin or rec["reported_hostname"], registry)
             if device_id is None:
-                unmatched.append({"host": host, "reported_hostname": rec["reported_hostname"],
-                                  "service_tag": rec["service_tag"]})
+                miss = {"host": host, "reported_hostname": rec["reported_hostname"],
+                        "service_tag": rec["service_tag"]}
+                if pin:
+                    miss["pinned_to"] = pin  # the [idrac] map entry names no recorder
+                unmatched.append(miss)
                 continue
             # A re-addressed iDRAC or a swapped recorder: one row per host, one per device.
             db.execute(self.engine,

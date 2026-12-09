@@ -344,6 +344,9 @@ enabled = false
 # hosts = 10.132.0.7, 10.x.x.x
 # user = REPLACE_WITH_READONLY_IDRAC_USER
 # pass = REPLACE_WITH_IDRAC_PASSWORD
+# Pin an iDRAC that reports a blank or wrong hostname to its recorder
+# (comma separated host=recorder pairs). Overrides the hostname match.
+# map = 10.x.x.x=SITE-DVR1-Milestone
 # iDRACs ship self-signed certificates.
 verify_ssl = false
 interval_s = 600
