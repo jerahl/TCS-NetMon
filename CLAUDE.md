@@ -19,7 +19,7 @@ The data strategy is unchanged from v1.0 where a source platform already has the
 | Config management | rConfig (API) | Backup freshness, backup metadata |
 | Voice | 3CX (v20 REST) | Trunk registration, extensions, system status |
 | Surveillance | Milestone XProtect (Config API + Events/State WebSocket) | Camera/recording state, RS health, storage, alarms |
-| DNS / DHCP / IPAM | Micetro (BlueCat / Men&Mice, REST `/mmws/api/v2`) | **On-demand only — no scheduled task** (D12, spec 21 §7b): `/api/ddi/resolve?ip=\|mac=` at search time, plus an unscheduled `--once` for DHCP scope utilization |
+| DNS / DHCP / IPAM | Micetro (BlueCat / Men&Mice, REST `/mmws/api/v2`) | **On-demand** (D12, spec 21 §7b): `/api/ddi/resolve?ip=\|mac=` at search time, plus an unscheduled `--once` for DHCP scope utilization. **One scheduled exception** (owner, 2026-12-09, spec 29): a nightly AP/camera DHCP MAC check, ~523 GETs, `[micetro] mac_check_enabled` default off |
 
 Three things the sources can *not* provide are NetMon's own collection:
 

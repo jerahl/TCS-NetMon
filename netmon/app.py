@@ -40,6 +40,7 @@ from netmon.collectors.ess_live import EssLive
 from netmon.collectors.milestone import MilestoneCollector, MilestoneError
 from netmon.collectors.packetfence import PfCollector
 from netmon.collectors.pf_client import PfError
+from netmon.collectors.ddi_mac_check import DdiMacCheckCollector
 from netmon.collectors.idrac import IdracCollector
 from netmon.collectors.idrac_client import IdracError
 from netmon.collectors.rconfig import RConfigCollector
@@ -207,6 +208,17 @@ def register_tasks(app: FastAPI, cfg: Config, engine) -> None:
     # `MicetroCollector` survives only as a deliberate `--once` refresh for the
     # DHCP-scope table. `[micetro] enabled` therefore no longer means "poll" —
     # it means "NetMon may query Micetro at all".
+    #
+    # One scheduled exception (owner, 2026-12-09; spec 29): the nightly AP and
+    # camera DHCP MAC check, ~523 GETs once a night, behind its own
+    # `[micetro] mac_check_enabled` (default off).
+    if cfg.source_enabled("micetro"):
+        ms_settings = cfg.sources["micetro"].settings
+        if str(ms_settings.get("mac_check_enabled", "false")).strip().lower() in ("1", "true", "yes", "on"):
+            chk = DdiMacCheckCollector.from_config(engine, cfg)
+            supervisor.register("ddi_mac_check", chk.run_guarded,
+                                interval_s=chk.interval_s, timeout_s=chk.timeout_s)
+            log.info("DHCP MAC check enabled: nightly at %02d:00", chk.hour)
 
     if cfg.engine.enabled:
         alert_engine = AlertEngine(engine, cfg.engine)

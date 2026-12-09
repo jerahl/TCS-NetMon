@@ -9,8 +9,10 @@ badges staleness honestly (§4.5).
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.engine import Engine
@@ -424,3 +426,46 @@ def ddi_scopes(
     )]
     updated_at, total = _freshness(engine, "ddi_scopes")
     return {"scopes": rows, "total": total, "updated_at": updated_at}
+
+
+# --- spec 29: nightly AP/camera DHCP MAC check --------------------------------
+
+#: A result older than this is badged stale: the sweep is nightly, so 36h means
+#: at least one sweep was missed.
+MAC_CHECK_STALE_S = 36 * 3600
+
+
+@router.get("/api/ddi/mac-check/{device_id}")
+def mac_check(
+    device_id: int,
+    engine: Engine = Depends(get_engine),
+    _user=Depends(require_role(Role.viewer)),
+) -> dict:
+    """The stored DHCP MAC check for one AP or camera (spec 29 §6).
+
+    A DB read only — Micetro is never called here. ``checked: false`` means no
+    sweep has covered this device yet, which is different from ``ok``.
+    """
+    row = db.fetch_one(
+        engine,
+        "SELECT device_id, kind, ip, mac, verdict, findings, scope_name, checked_at "
+        "FROM ddi_mac_checks WHERE device_id = :d",
+        {"d": device_id},
+    )
+    if not row:
+        return {"device_id": device_id, "checked": False}
+    try:
+        findings = json.loads(row.get("findings") or "[]")
+    except ValueError:
+        findings = []
+    at = row.get("checked_at")
+    if isinstance(at, str):
+        at = datetime.fromisoformat(at)
+    age = (datetime.now(timezone.utc).replace(tzinfo=None) - at).total_seconds() if at else None
+    return {
+        "device_id": row["device_id"], "checked": True, "kind": row["kind"],
+        "ip": row["ip"], "mac": row["mac"], "verdict": row["verdict"],
+        "findings": findings, "scope_name": row["scope_name"],
+        "checked_at": at.isoformat() if at else None,
+        "stale": age is None or age > MAC_CHECK_STALE_S,
+    }

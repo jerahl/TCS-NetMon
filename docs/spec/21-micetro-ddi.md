@@ -316,7 +316,7 @@ question that, for identity, PacketFence had already answered 95.5% of the
 time. The owner's direction is to **look in Micetro when someone searches**,
 and to drop scheduled polling entirely.
 
-**There is no supervised Micetro task.** `netmon/app.py` deliberately does not
+**There is no supervised Micetro task** — with one later exception: the nightly AP/camera DHCP MAC check, approved 2026-12-09 (spec 29, `[micetro] mac_check_enabled`, ~523 GETs a night). `netmon/app.py` deliberately does not
 register one — it is the only source with no scheduled cycle. `[micetro]
 enabled` consequently changes meaning: it no longer means "poll", it means
 **"NetMon may query Micetro at all"**. With it false, `/api/ddi/resolve`
