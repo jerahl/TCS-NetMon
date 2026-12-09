@@ -418,6 +418,75 @@ def group_children(node: dict, key: str) -> list[dict]:
     return []
 
 
+def _alarm_time(raw: Any) -> datetime | None:
+    """Milestone alarm timestamps are ISO-8601 UTC with a Z and 2-7 fractional
+    digits ("2026-12-04T18:29:16.21Z"), which fromisoformat on 3.11 rejects.
+    Stored naive-UTC, like every other DATETIME here."""
+    if not raw:
+        return None
+    s = str(raw).strip().replace("Z", "+00:00")
+    m = re.match(r"^(.*T\d{2}:\d{2}:\d{2})(\.\d+)?(.*)$", s)
+    if m:
+        frac = (m.group(2) or "")[1:7].ljust(6, "0") if m.group(2) else ""
+        s = m.group(1) + ("." + frac if frac else "") + m.group(3)
+    try:
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
+def build_alarms(alarms: list[dict], reg: dict[str, dict], now: datetime) -> list[dict]:
+    """``milestone_alarms`` rows (spec 28). ``reg`` is the registry keyed by
+    Milestone id, so an alarm's ``cameraId`` resolves to a NetMon device when
+    the camera is registered; anything else (a user-defined event with no
+    camera, an unregistered device) keeps ``device_id`` NULL rather than
+    being guessed onto something."""
+    rows: list[dict] = []
+    for a in alarms:
+        aid = str(a.get("id") or "").strip()
+        if not aid:
+            continue
+        state = a.get("state") or {}
+        prio = a.get("priority") or {}
+        cam = str(a.get("cameraId") or "").strip() or None
+        reg_row = reg.get(cam) if cam else None
+        rows.append({
+            "id": aid,
+            "local_id": _num(a.get("localId")),
+            "name": (str(a.get("name") or "")[:255]) or None,
+            "message": (str(a.get("message") or "")[:512]) or None,
+            "source_name": (str(a.get("sourceName") or "")[:255]) or None,
+            "camera_id": cam,
+            "device_id": int(reg_row["id"]) if reg_row else None,
+            "state_level": _num(state.get("level")),
+            "state_name": state.get("name") or None,
+            "priority_level": _num(prio.get("level")),
+            "priority_name": prio.get("name") or None,
+            "category_name": (a.get("category") or {}).get("name") or None,
+            "assigned_to": (a.get("assignedTo") or {}).get("displayName") or None,
+            "alarm_time": _alarm_time(a.get("time")),
+            "last_updated": _alarm_time(a.get("lastUpdatedTime")),
+            "updated_at": now,
+        })
+    return rows
+
+
+def alarm_overview(rows: list[dict], truncated: bool, at: datetime) -> dict:
+    """The counts the overview snapshot carries. High is priority level 1."""
+    times = [r["alarm_time"] for r in rows if r.get("alarm_time")]
+    return {
+        "alarms_open": len(rows),
+        "alarms_open_high": sum(1 for r in rows if r.get("priority_level") == 1),
+        "alarms_unassigned": sum(1 for r in rows if not r.get("assigned_to")),
+        "alarms_oldest_open": min(times).isoformat() + "Z" if times else None,
+        "alarms_truncated": truncated,
+        "alarms_at": at.isoformat(),
+    }
+
+
 def flatten_camera_groups(roots: list[dict], reg: dict[str, dict], now: datetime,
                           ) -> tuple[list[dict], list[dict]]:
     """Depth-first walk → (`camera_groups` rows, `camera_group_members` rows).
@@ -577,9 +646,18 @@ class MilestoneCollector(Collector):
                  identity_batch: int = 150, identity_concurrency: int = 6,
                  ess_open_timeout: float = 30.0, views_enabled: bool = True,
                  views_interval_s: float = 900.0, ess_stale_after_s: float = 1800.0,
-                 ess_narrow: bool = True) -> None:
+                 ess_narrow: bool = True, alarms_enabled: bool = True,
+                 alarms_max_pages: int = 10) -> None:
         super().__init__(engine)
         self.client = client
+        # Open Alarm Manager alarms (spec 28). One paged GET per cycle; off
+        # without a deploy (§4.3), and turning it off leaves the last rows
+        # visibly aged rather than emptied. `_alarm_stats` carries the last
+        # successful counts into the overview so a failed fetch does not make
+        # them vanish.
+        self.alarms_enabled = alarms_enabled
+        self.alarms_max_pages = max(1, int(alarms_max_pages))
+        self._alarm_stats: dict[str, Any] = {}
         # How long a camera's ESS verdict stays believable without being
         # re-confirmed. Past it the row reads `stale`, not up or down: when the
         # ESS endpoint hung on 2026-09-29, 2,512 cameras kept their last verdict
@@ -656,6 +734,9 @@ class MilestoneCollector(Collector):
                    in ("1", "true", "yes", "on"),
                    views_interval_s=float(s.get("views_interval_s") or 900),
                    ess_stale_after_s=float(s.get("ess_stale_after_s", 1800) or 0),
+                   alarms_enabled=str(s.get("alarms_enabled", "true")).strip().lower()
+                   in ("1", "true", "yes", "on"),
+                   alarms_max_pages=int(s.get("alarms_max_pages") or 10),
                    ess_narrow=str(s.get("ess_narrow", "true")).strip().lower()
                    in ("1", "true", "yes", "on"))
 
@@ -969,6 +1050,31 @@ class MilestoneCollector(Collector):
         }
         return written
 
+    async def _refresh_alarms(self, registry: dict[str, dict], now: datetime,
+                              degraded: list[str]) -> int:
+        """Replace ``milestone_alarms`` with Milestone's open alarms (spec 28).
+
+        Only a successful fetch replaces the table — an empty successful one
+        clears it, because "no open alarms" is a real answer, but a failed one
+        leaves the previous rows aging and says so in ``degraded`` (§4.5)."""
+        if not self.alarms_enabled:
+            return 0
+        try:
+            alarms, truncated = await self.client.open_alarms(max_pages=self.alarms_max_pages)
+        except MilestoneError as exc:
+            degraded.append("alarms")
+            log.warning("milestone alarms unavailable — open alarms left as last "
+                        "read, not cleared: %s", exc)
+            return 0
+        rows = build_alarms(alarms, registry, now)
+        if truncated:
+            log.warning("milestone alarms: %d page(s) read and more remain — the "
+                        "open-alarm list is the newest %d, not all of them",
+                        self.alarms_max_pages, len(rows))
+        self._alarm_stats = alarm_overview(rows, truncated, now)
+        # An empty list prunes the table: no open alarms is a real answer.
+        return db.replace_rows(self.engine, "milestone_alarms", ["id"], rows)
+
     def _sweep_stale(self, now: datetime) -> int:
         """Camera ESS verdicts nobody has re-confirmed within the window → `stale`.
 
@@ -1262,6 +1368,9 @@ class MilestoneCollector(Collector):
                                        ["group_id", "device_id"], member_rows)
 
         written += await self._refresh_views(registry, now, degraded)
+        # After the inventory, for the same reason as the camera tree: one more
+        # request against the gateway, and its failure must cost only alarms.
+        written += await self._refresh_alarms(registry, now, degraded)
 
         # Environment overview singleton. `discovered_*` is what Milestone
         # returned; `recording_servers`/`cameras` are what actually linked to the
@@ -1293,6 +1402,8 @@ class MilestoneCollector(Collector):
             # Smart Client views — from the last successful walk, which runs on
             # its own clock, so it carries its own timestamp.
             **self._views_stats,
+            # Open Alarm Manager alarms (spec 28), from the last successful read.
+            **self._alarm_stats,
             # Which enrichments failed this cycle. Without this a 0 GB storage
             # roll-up is indistinguishable from "the endpoint 400s", and the UI
             # would render an outright absence of data as "nothing used".

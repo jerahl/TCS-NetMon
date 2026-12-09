@@ -263,6 +263,14 @@ REGISTRY: list[SettingDef] = [
        "long is shown as 'stale' instead — not up, not down — and stops driving "
        "alerts and automation. 0 disables.", min=0),
 
+    _d("milestone.alarms_enabled", "bool", True, "Read open Milestone alarms",
+       "Each cycle, GET the Alarm Manager's alarms that are not Closed (spec 28). "
+       "Read-only: acknowledging and closing stay in the Smart Client. Off keeps "
+       "the last list, aging."),
+    _d("milestone.alarms_max_pages", "int", 10, "Alarm pages per cycle",
+       "500 alarms per page, newest first. Hitting the cap is reported, not hidden.",
+       min=1, max=100),
+
     _d("threecx.enabled", "bool", False, "Enable 3CX collector"),
     _d("threecx.url", "str", "", "Base URL"),
     _d("threecx.client_id", "str", "", "OAuth client id"),
@@ -283,6 +291,9 @@ REGISTRY: list[SettingDef] = [
     _d("idrac.hosts", "str", "", "iDRAC addresses",
        "Comma or space separated. Each is matched to its recording server by the "
        "hostname the iDRAC reports.", restart=True),
+    _d("idrac.map", "str", "", "Pin iDRAC to recorder",
+       "host=recorder pairs, comma separated, for an iDRAC that reports a blank "
+       "or wrong hostname. Overrides the hostname match.", restart=True),
     _d("idrac.user", "str", "", "Read-only iDRAC user", restart=True),
     _d("idrac.pass", "secret", "", "iDRAC password", "Write-only.", restart=True),
     _d("idrac.verify_ssl", "bool", False, "Verify TLS certificate",

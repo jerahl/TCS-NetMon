@@ -30,7 +30,7 @@ About 25 GETs per recorder (dominated by one per drive), 22 recorders, every 10 
 
 ## 3. Matching an iDRAC to a recorder
 
-Config lists iDRAC addresses only (`[idrac] hosts`). The iDRAC reports the OS hostname in `Systems/…/HostName` (for example `NHS-BCD-DVR.tcs.tusc.k12.al.us`). The collector matches it, case-insensitively, against `recording_servers.hostname` and then `devices.name`. If the full name doesn't match, it falls back to the short name (first label). An iDRAC whose hostname matches no recorder is **not** guessed. It is listed under `unmatched` in the `idrac.overview` snapshot so the operator can see it.
+Config lists iDRAC addresses only (`[idrac] hosts`). The iDRAC reports the OS hostname in `Systems/…/HostName` (for example `NHS-BCD-DVR.tcs.tusc.k12.al.us`). The collector matches it, case-insensitively, against `recording_servers.hostname` and then `devices.name`. If the full name doesn't match, it falls back to the short name (first label). A short name of exactly 15 characters is also tried as a prefix, because the iDRAC can report the Windows NetBIOS-truncated name (`ARC-DVR-MILESTO` for `ARC-DVR-MILESTONE`); this, like the short-name step, must be unambiguous. An iDRAC that reports no hostname at all (seen on NMS) is pinned with `[idrac] map = <iDRAC address>=<recorder name>`, which replaces the reported name for that address and goes through the same matching. An iDRAC whose hostname matches no recorder is **not** guessed. It is listed under `unmatched` in the `idrac.overview` snapshot so the operator can see it.
 
 The match is remembered in `server_hardware.idrac_host`. So when an iDRAC stops answering, the collector still knows which recorder to mark `blind`.
 
@@ -61,6 +61,7 @@ hosts = 10.132.0.7          ; comma/space/newline separated iDRAC addresses
 user = REPLACE_WITH_READONLY_IDRAC_USER
 pass = REPLACE_WITH_PASSWORD
 verify_ssl = false          ; iDRACs ship self-signed certs
+map =                       ; optional host=recorder pins, comma separated
 interval_s = 600
 timeout_s = 20              ; per request
 concurrency = 4

@@ -40,6 +40,10 @@ class FakeMs:
         self.site_fail = None
         self.license_data = []
         self.license_fail = None
+        # Alarm Manager (spec 28): open alarms and whether paging ran out.
+        self.alarms_data = []
+        self.alarms_truncated = False
+        self.alarms_fail = None
 
     async def recording_servers(self):
         if self.fail:
@@ -79,6 +83,11 @@ class FakeMs:
         if self.license_fail:
             raise self.license_fail
         return self.license_data
+
+    async def open_alarms(self, max_pages=10):
+        if self.alarms_fail:
+            raise self.alarms_fail
+        return self.alarms_data, self.alarms_truncated
 
     async def hardware_driver_settings(self, hardware_id):
         self.settings_calls.append(hardware_id)
@@ -1848,3 +1857,34 @@ def test_ess_snapshot_subscription_is_narrowed_unless_switched_off(tmp_path, nar
         mod.MilestoneEss = original
     assert seen["wanted"] == (ESS_WANTED if narrow else None)
     assert seen["resource_types"] == ("cameras", "recordingServers")
+
+
+def test_token_falls_back_to_the_api_gateway_idp_path():
+    """A standalone API Gateway proxies the IDP under /API/IDP and 404s the
+    management server's bare /IDP path. A 404 tries the gateway path; any
+    other failure (a 400 bad password) is reported, not retried elsewhere."""
+    import httpx
+
+    from netmon.collectors.milestone_client import MilestoneAuthError, MilestoneClient
+
+    def mk(routes):
+        seen = []
+
+        def handler(req):
+            seen.append(req.url.path)
+            code, body = routes.get(req.url.path, (404, {}))
+            return httpx.Response(code, json=body)
+        return httpx.AsyncClient(base_url="https://gw.invalid",
+                                 transport=httpx.MockTransport(handler)), seen
+
+    client = MilestoneClient(host="gw.invalid", user="u", password="p")
+    http, seen = mk({"/API/IDP/connect/token": (200, {"access_token": "tok"})})
+    asyncio.run(client._get_token(http))
+    assert client._token == "tok"
+    assert seen == ["/IDP/connect/token", "/API/IDP/connect/token"]
+
+    client = MilestoneClient(host="ms.invalid", user="u", password="p")
+    http, seen = mk({"/IDP/connect/token": (400, {})})
+    with pytest.raises(MilestoneAuthError):
+        asyncio.run(client._get_token(http))
+    assert seen == ["/IDP/connect/token"]

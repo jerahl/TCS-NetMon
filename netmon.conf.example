@@ -281,6 +281,12 @@ ess_enabled = true
 # in place (stale, never emptied).
 views_enabled = true
 views_interval_s = 900
+# Open Alarm Manager alarms (spec 28): one paged GET of /alarms per cycle,
+# newest first, Closed dropped. Read-only — acknowledge/assign/close stay in the
+# Smart Client. Off leaves the last list in place, aging.
+alarms_enabled = true
+# 500 alarms per page. Running out of pages is reported (alarms_truncated).
+alarms_max_pages = 10
 # Live Events/State subscription (spec 20 S7). Default OFF.
 #
 # With this false, the cycle above opens the ESS socket once per interval, reads
@@ -353,6 +359,9 @@ enabled = false
 # hosts = 10.132.0.7, 10.x.x.x
 # user = REPLACE_WITH_READONLY_IDRAC_USER
 # pass = REPLACE_WITH_IDRAC_PASSWORD
+# Pin an iDRAC that reports a blank or wrong hostname to its recorder
+# (comma separated host=recorder pairs). Overrides the hostname match.
+# map = 10.x.x.x=SITE-DVR1-Milestone
 # iDRACs ship self-signed certificates.
 verify_ssl = false
 interval_s = 600

@@ -9,7 +9,7 @@ from sqlalchemy import text
 
 from netmon import db
 from netmon.api.surveillance import hardware, servers
-from netmon.collectors.idrac import IdracCollector, match_recorder, parse, parse_hosts
+from netmon.collectors.idrac import IdracCollector, match_recorder, parse, parse_hosts, parse_map
 from netmon.collectors.idrac_client import IdracError
 from netmon.migrate import discover_migrations
 from tests.conftest import FIXTURES, create_core_tables
@@ -111,6 +111,20 @@ def test_match_full_short_and_ambiguous():
     assert match_recorder("nothing-here", REG) is None
 
 
+def test_match_netbios_truncated_short_name():
+    reg = REG + [{"id": 5, "name": "ARC-DVR-MILESTONE.tcs.example", "hostname": "arc-dvr-milestone.tcs.example"}]
+    assert match_recorder("ARC-DVR-MILESTO.tcs.example", reg) == 5   # 15-char NetBIOS cut
+    assert match_recorder("ARC-DVR-MILES", reg) is None              # not 15 chars → no prefix match
+    reg.append({"id": 6, "name": "ARC-DVR-MILESTONE2.x.example", "hostname": None})
+    assert match_recorder("ARC-DVR-MILESTO", reg) is None             # ambiguous prefix → no guess
+
+
+def test_parse_map():
+    assert parse_map("10.0.0.9 = NHS-BCD-DVR, 10.0.0.8=bhs-bcddvr-ms\njunk") == {
+        "10.0.0.9": "NHS-BCD-DVR", "10.0.0.8": "bhs-bcddvr-ms"}
+    assert parse_map("") == {}
+
+
 def test_parse_hosts():
     assert parse_hosts("10.0.0.1, 10.0.0.2\n10.0.0.1  idrac-x") == ["10.0.0.1", "10.0.0.2", "idrac-x"]
     assert parse_hosts("") == []
@@ -161,6 +175,21 @@ def test_collector_writes_row_state_and_overview(tmp_path):
     snap = db.fetch_one(e, "SELECT payload FROM snapshot_cache WHERE `key` = 'idrac.overview'")
     ov = json.loads(snap["payload"])
     assert ov["unmatched"][0]["reported_hostname"] == "not-a-recorder.example"
+
+
+def test_map_pins_idrac_with_blank_hostname(tmp_path):
+    e = _engine(tmp_path)
+    blank = raw()
+    blank["system"]["HostName"] = ""
+    c = IdracCollector(e, FakeClient({"10.0.0.7": blank, "10.0.0.8": copy.deepcopy(blank)}),
+                       ["10.0.0.7", "10.0.0.8"],
+                       pins={"10.0.0.7": "OTHER-DVR", "10.0.0.8": "NO-SUCH-DVR"})
+    assert asyncio.run(c.run_once()) == 1
+    assert _state(e, 11) is not None
+    snap = json.loads(db.fetch_one(e, "SELECT payload FROM snapshot_cache "
+                                      "WHERE `key` = 'idrac.overview'")["payload"])
+    assert [m["device_id"] for m in snap["matched"]] == [11]
+    assert snap["unmatched"][0]["pinned_to"] == "NO-SUCH-DVR"
 
 
 def test_dead_idrac_goes_blind_and_keeps_last_facts(tmp_path):
