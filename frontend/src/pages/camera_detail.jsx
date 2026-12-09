@@ -169,6 +169,15 @@ export function CameraDetailView({ cam, meta, alerts, embedded = false,
             ? { label: "recorder", value: cam.recording_server }
             : null,
           cam.mac ? { label: "mac", value: cam.mac } : null,
+          // Spec 31 §6: the recorder cannot keep up writing this camera's video.
+          cam.feed_overflow?.in_overflow
+            ? { label: "feed", value: "overflowing", severity: "warn",
+                title: `recorder overflowing on this camera since ${
+                  ageOf(cam.feed_overflow.state_at) || "?"} ago` }
+            : cam.feed_overflow?.state_at
+              ? { label: "last overflow", value: `${ageOf(cam.feed_overflow.state_at) || "?"} ago`,
+                  title: "when the recorder last stopped overflowing on this camera" }
+              : null,
           { label: "cache", value: `${ageOf(cam.updated_at) || "?"} old` },
         ]}
         range="Live · 24h history"

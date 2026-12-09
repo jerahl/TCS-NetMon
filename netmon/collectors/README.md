@@ -321,6 +321,8 @@ Both collectors are standalone-runnable
 
 The Events & State subscription also reads device ("hardware") Communication states. A camera whose `CommunicationError`/`Stopped` is older than its device's `CommunicationStartedHardware`/`Hw` is `source_status = recorder_fault`: the device talks, and the recorder failed it (Management Client: "writing to database failed"). It's its own reachability tier, matches no alert rule, and is flagged on the recorder in the Servers tab. `camera_verdict()` is shared by the cycle and `ess_live`.
 
+The cycle's snapshot also reads camera `FeedOverflowBegin`/`FeedOverflowStopped` into `camera_feed_overflow` (migration 048, replaced only after a good snapshot), shown per recorder on the Servers tab. `ess_live` does not subscribe to overflow.
+
 ## Camera operations (`netmon/cameras/`) — the one write to hardware
 
 Not a collector: `[camera_ops]`, spec 20 S8 / gate D11, **default off with

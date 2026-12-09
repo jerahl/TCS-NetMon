@@ -1,6 +1,6 @@
 # Spec 31 — Recorder fault: a camera error its device has outlived
 
-**Status:** built 2026-12-09 on `claude/recorder-fault`. GET and the existing Events & State verbs only, no new dependency, no migration.
+**Status:** built 2026-12-09 on `claude/recorder-fault`. GET and the existing Events & State verbs only, no new dependency. §1–5 need no migration; §6 adds migration 048.
 **Owner decisions (2026-12-09):** infer it from data NetMon already reads, not from the Recorder Status Service (SOAP over POST, declined). Show the camera as a **recorder fault**, not down, with the problem flagged on its recorder.
 
 ## 1. The case
@@ -41,3 +41,20 @@ This is an inference. It catches a recorder failing a camera whose device has si
 ## 5. Rollback
 
 Revert the commit. No schema change; existing `recorder_fault` rows are rewritten by the next snapshot.
+
+## 6. Feed overflow (added 2026-12-09)
+
+**Why:** a direct read of Milestone's SQL databases (`netmon_ro`, a spike only, no code shipped) found the Log Server recorded **58,096 "Media overflow" events across 900 cameras** in the week to 2026-12-04, when recorder logging to the Log Server stopped with the 2026 R2 upgrade. Overflow is the recorder failing to keep up writing a camera's video. Events & State publishes it as a stateful pair, `FeedOverflowBegin` / `FeedOverflowStopped`. 298 cameras carried one on 2026-12-09.
+
+**Collection:** the 120 s cycle's snapshot subscription adds those two camera event types (`ess_camera_cycle_wanted`). `ess_live` does not subscribe to them: at about 6 events a minute estate-wide, the live stream would spend its writes on churn, and two minutes is current enough for a recorder trend.
+
+**Storage:** migration 048, `camera_feed_overflow`. One row per camera with an overflow state: `in_overflow`, `state_at` (UTC time of that state: since when it's overflowing, or when the last overflow ended), `updated_at`. Replaced only after a successful snapshot; a failed one leaves the rows aging.
+
+**Surfaces:**
+* `/api/surveillance/servers` adds `cameras_overflowing` (now) and `cameras_overflowed_24h` (overflowing now, or a state change within 24 h). `/summary` adds `servers_overflowing`.
+* The Recording Servers tab shows "N overflowing" (warn) and "M overflowed 24h", and the kicker and tab badge count recorders overflowing.
+* The camera page shows a "feed: overflowing" pill, or "last overflow … ago".
+* No alert rule: it's a recorder-capacity signal, shown on the recorder.
+
+**SQL access, for the record:** the system log (`SurveillanceLogServerV2.LogServer.MessageInstance_Active`) is readable but has had no recorder entries since 2026-12-04 21:57 UTC. Fixing the recorders' logging to the Log Server is a Milestone-side task. NetMon takes no SQL Server dependency.
+

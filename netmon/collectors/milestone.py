@@ -113,7 +113,19 @@ def ess_hardware_wanted(name: str) -> bool:
     return name in HW_COMM_NAMES
 
 
-ESS_WANTED = {"cameras": ess_camera_wanted, "recordingServers": ess_recorder_wanted,
+#: Feed overflow (spec 31 §6): the recorder cannot keep up writing a camera's
+#: video — 58,096 overflows across 900 cameras in the week to 2026-12-04, per
+#: the Log Server. A stateful Events & State pair, so the snapshot carries each
+#: camera's current one. Read by the 120 s cycle only: at ~6 events/min across
+#: the estate the live stream would spend its writes on churn.
+FEED_OVERFLOW = {"FeedOverflowBegin": True, "FeedOverflowStopped": False}
+
+
+def ess_camera_cycle_wanted(name: str) -> bool:
+    return name in ESS_COMMUNICATION or name in FEED_OVERFLOW
+
+
+ESS_WANTED = {"cameras": ess_camera_cycle_wanted, "recordingServers": ess_recorder_wanted,
               "hardware": ess_hardware_wanted}
 
 
@@ -726,6 +738,9 @@ class MilestoneCollector(Collector):
         self.retire_missing_after_s = max(0.0, float(retire_missing_after_s))
         #: Snapshot outcomes over the last hour, for the overview (spec 30 §1).
         self._ess_window: deque[tuple[float, bool]] = deque()
+        #: Camera GUID → (in_overflow, state time) from the last good snapshot;
+        #: None when the snapshot failed, so the table is left aging (§4.5).
+        self._ess_overflow: dict[str, tuple[bool, Any]] | None = None
         self._ess_error: str | None = None
         self.client = client
         # Open Alarm Manager alarms (spec 28). One paged GET per cycle; off
@@ -1023,6 +1038,7 @@ class MilestoneCollector(Collector):
         cycle that otherwise succeeded. The caller records the degradation so it
         is visible rather than silent (§4.5).
         """
+        self._ess_overflow = None
         try:
             ess = MilestoneEss(self.client,
                                resource_types=("cameras", "recordingServers", "hardware"),
@@ -1056,6 +1072,7 @@ class MilestoneCollector(Collector):
             # fault, not a camera outage (spec 31).
             cam_comm: dict[str, tuple[str, Any]] = {}
             hw_comm: dict[str, tuple[str, Any]] = {}
+            overflow: dict[str, tuple[bool, Any]] = {}
             for st in states:
                 source = str(st.get("source") or "")
                 guid = source.split("/")[-1]
@@ -1076,6 +1093,8 @@ class MilestoneCollector(Collector):
                 elif source.startswith("cameras/"):
                     if name in ESS_COMMUNICATION:
                         cam_comm[guid] = (name, st.get("time"))
+                    elif name in FEED_OVERFLOW:
+                        overflow[guid] = (FEED_OVERFLOW[name], _ess_time(st.get("time")))
                 elif source.startswith("hardware/"):
                     if name in HW_COMM_NAMES:
                         hw_comm[guid.lower()] = newer_hw_state(
@@ -1087,6 +1106,7 @@ class MilestoneCollector(Collector):
                                          hw[1] if hw else None)
                 if verdict:
                     cams[guid] = verdict
+            self._ess_overflow = overflow
             return cams, servers
         except Exception as exc:                      # noqa: BLE001 — enrichment
             # `%s` on a bare TimeoutError renders as the empty string, and 212
@@ -1304,6 +1324,26 @@ class MilestoneCollector(Collector):
                     int(self.retire_missing_after_s))
         return written
 
+    def _write_overflow(self, registry: dict[str, dict], now: datetime) -> int:
+        """Replace ``camera_feed_overflow`` from the last good snapshot (spec 31 §6).
+
+        Only after a snapshot that succeeded — a failed one leaves the previous
+        rows aging by ``updated_at`` rather than claiming nothing overflows.
+        """
+        if self._ess_overflow is None:
+            return 0
+        lc = {k.lower(): v for k, v in registry.items()}
+        naive = now.replace(tzinfo=None)
+        rows = []
+        for guid, (inflow, when) in self._ess_overflow.items():
+            r = registry.get(guid) or lc.get(guid.lower())
+            if r is None or r.get("device_type") != "camera":
+                continue
+            rows.append({"device_id": int(r["id"]), "in_overflow": 1 if inflow else 0,
+                         "state_at": when.replace(tzinfo=None) if when else None,
+                         "updated_at": naive})
+        return db.replace_rows(self.engine, "camera_feed_overflow", ["device_id"], rows)
+
     async def run_once(self) -> int:
         registry = self._by_milestone_id()
         try:
@@ -1459,6 +1499,7 @@ class MilestoneCollector(Collector):
         written += len(cam_states)
         written += self._sweep_stale(now)
         written += self._reconcile_missing(cameras, now, degraded)
+        written += self._write_overflow(registry, now)
 
         # Fail loud on the silent-empty trap: Milestone answered, but none of its
         # entities are linked to a registry device (nothing seeded

@@ -94,6 +94,8 @@ def summary(engine: Engine = Depends(get_engine), _user=Depends(require_role(Rol
         "servers_version_behind": _versions_behind(engine),
         # Spec 31: recorders failing at least one camera whose device is fine.
         "servers_recorder_fault": _recorders_with_fault(engine),
+        # Spec 31 §6: recorders overflowing on at least one camera right now.
+        "servers_overflowing": _recorders_overflowing(engine),
         # Open Milestone Alarm Manager alarms (spec 28 §1); None until the
         # collector has read them once, never a confident 0.
         **_milestone_alarm_counts(engine),
@@ -640,6 +642,10 @@ def camera_detail(
         raise HTTPException(status_code=404, detail="camera not found")
     out = dict(row)
     _attach_view_counts(engine, [out])
+    # Spec 31 §6: is this camera's recorder overflowing on it, or when it last did.
+    out["feed_overflow"] = db.fetch_one(
+        engine, "SELECT in_overflow, state_at, updated_at FROM camera_feed_overflow "
+                "WHERE device_id = :d", {"d": device_id})
 
     # Every state dimension this camera carries, so the page can show which
     # probe said what rather than one collapsed verdict.
@@ -959,7 +965,9 @@ def _server_rows(engine: Engine) -> list[dict]:
         "hws.value AS hw_state, hws.updated_at AS hw_state_at, hw.drives_total AS hw_drives_total, "
         "hw.drives_bad AS hw_drives_bad, hw.drives_predicted AS hw_drives_predicted, "
         "hw.updated_at AS hw_updated_at, "
-        "COALESCE(cnt.cameras_recorder_fault, 0) AS cameras_recorder_fault "
+        "COALESCE(cnt.cameras_recorder_fault, 0) AS cameras_recorder_fault, "
+        "COALESCE(cnt.cameras_overflowing, 0) AS cameras_overflowing, "
+        "COALESCE(cnt.cameras_overflowed_24h, 0) AS cameras_overflowed_24h "
         "FROM recording_servers rs JOIN devices d ON d.id = rs.device_id "
         "LEFT JOIN device_state st ON st.device_id = rs.device_id AND st.dimension = 'source_status' "
         "LEFT JOIN device_state hws ON hws.device_id = rs.device_id AND hws.dimension = 'hardware' "
@@ -968,16 +976,33 @@ def _server_rows(engine: Engine) -> list[dict]:
         "                  SUM(CASE WHEN stx.value = 'up' THEN 1 ELSE 0 END) AS recording, "
         # Spec 31: cameras whose device talks but this recorder failed them.
         "                  SUM(CASE WHEN srx.value = 'recorder_fault' THEN 1 ELSE 0 END) "
-        "                      AS cameras_recorder_fault "
+        "                      AS cameras_recorder_fault, "
+        # Spec 31 §6: overflowing now, and any overflow begun or ended in 24 h.
+        "                  SUM(CASE WHEN fo.in_overflow = 1 THEN 1 ELSE 0 END) AS cameras_overflowing, "
+        "                  SUM(CASE WHEN fo.in_overflow = 1 OR fo.state_at >= :since "
+        "                      THEN 1 ELSE 0 END) AS cameras_overflowed_24h "
         "           FROM cameras c "
         "           LEFT JOIN device_state stx ON stx.device_id = c.device_id "
         "                AND stx.dimension = 'recording' "
         "           LEFT JOIN device_state srx ON srx.device_id = c.device_id "
         "                AND srx.dimension = 'source_status' "
+        "           LEFT JOIN camera_feed_overflow fo ON fo.device_id = c.device_id "
         "           WHERE c.recording_server_device_id IS NOT NULL "
         "           GROUP BY c.recording_server_device_id) cnt "
         "  ON cnt.rsid = rs.device_id "
-        "ORDER BY d.site, d.name")]
+        "ORDER BY d.site, d.name",
+        {"since": datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=24)})]
+
+
+def _recorders_overflowing(engine: Engine) -> int:
+    """Recorders currently overflowing on at least one camera (spec 31 §6)."""
+    row = db.fetch_one(
+        engine,
+        "SELECT COUNT(DISTINCT c.recording_server_device_id) AS n FROM cameras c "
+        "JOIN devices d ON d.id = c.device_id AND d.enabled = 1 "
+        "JOIN camera_feed_overflow fo ON fo.device_id = c.device_id "
+        "WHERE fo.in_overflow = 1 AND c.recording_server_device_id IS NOT NULL")
+    return int((row or {}).get("n") or 0)
 
 
 def _recorders_with_fault(engine: Engine) -> int:

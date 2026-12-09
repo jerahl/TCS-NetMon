@@ -150,7 +150,8 @@ export function SurveillancePage({ query = {} }) {
       // A recorder left on an older XProtect release (spec 28 §2) is a warning,
       // not an outage — it never outranks a recorder that is down.
       kind: !rsAllUp ? "err"
-        : summary.servers_version_behind || summary.servers_recorder_fault ? "warn" : "" },
+        : summary.servers_version_behind || summary.servers_recorder_fault
+          || summary.servers_overflowing ? "warn" : "" },
     { id: "storage", label: "Storage" },
     // NetMon's own surveillance alerts plus Milestone's open Alarm Manager
     // alarms (spec 28) — both live on this tab, so the badge counts both, and
@@ -834,11 +835,13 @@ export function ServersTab({ rows, managementVersion }) {
   const maxGb = Math.max(0, ...rows.map((r) => Number(r.storage_total_gb) || 0));
   const behind = rows.filter((r) => r.version_behind).length;
   const faulting = rows.filter((r) => Number(r.cameras_recorder_fault) > 0).length;
+  const overflowing = rows.filter((r) => Number(r.cameras_overflowing) > 0).length;
   return (
     <Card title="Recording servers" source="milestone"
           kicker={`${rows.length} recording server(s)`
                   + (behind ? ` · ${behind} on an older XProtect release` : "")
-                  + (faulting ? ` · ${faulting} failing camera(s)` : "")}>
+                  + (faulting ? ` · ${faulting} failing camera(s)` : "")
+                  + (overflowing ? ` · ${overflowing} overflowing` : "")}>
       {rows.length === 0 ? <div className="msg">No recording servers cached.</div> : (
         <table className="grid nvr-tbl">
           <thead><tr><th></th><th>Server</th><th>Site</th><th>Cameras</th><th>Recording</th>
@@ -858,7 +861,16 @@ export function ServersTab({ rows, managementVersion }) {
                             href="#/cameras?status=recorder_fault"
                             title={"Cameras that are talking to Milestone, but this recording server "
                               + "failed them (Management Client: writing to database failed)."}>
-                      {s.cameras_recorder_fault} recorder fault</a></div>)}</td>
+                      {s.cameras_recorder_fault} recorder fault</a></div>)}
+                  {/* Spec 31 §6: the recorder cannot keep up writing these feeds. */}
+                  {Number(s.cameras_overflowing) > 0 && (
+                    <div><span className="state-pill warn"
+                               title="Cameras this recording server is overflowing on right now: it cannot write their video as fast as it arrives.">
+                      {s.cameras_overflowing} overflowing</span></div>)}
+                  {Number(s.cameras_overflowed_24h) > Number(s.cameras_overflowing || 0) && (
+                    <div className="dim" style={{ fontSize: 11 }}
+                         title="Cameras whose feed overflowed on this recorder in the last 24 hours">
+                      {s.cameras_overflowed_24h} overflowed 24h</div>)}</td>
                 <td className="mono">{s.chans_recording ?? "—"}</td>
                 <td><EssState value={s.service_state} at={s.states_at} /></td>
                 <td><EssState value={s.cpu_state} at={s.states_at} /></td>

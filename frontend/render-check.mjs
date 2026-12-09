@@ -604,6 +604,22 @@ const cases = [
      if (!html.includes('href="#/cameras?status=recorder_fault"')) throw new Error("pill not linked to the filter");
      if (!text.includes("1 failing camera(s)")) throw new Error("kicker count missing");
    }],
+  ["ServersTab · a recorder overflowing on its cameras", S.ServersTab, {
+    managementVersion: "26.2.0.1",
+    rows: [{ device_id: 1, name: "SVE-BCD-DVR", site: "Southview", status: "up", chans_total: 80,
+             cameras_overflowing: 4, cameras_overflowed_24h: 31, version: "26.2.20486.1" }] },
+   (html) => {
+     const text = html.replace(/<!-- -->/g, "");
+     if (!text.includes("4 overflowing")) throw new Error("overflowing count missing");
+     if (!text.includes("31 overflowed 24h")) throw new Error("24h count missing");
+     if (!text.includes("1 overflowing")) throw new Error("kicker count missing");
+   }],
+  ["CameraDetailView · feed overflowing now", D.CameraDetailView, {
+    cam: CAM({ state: {}, feed_overflow: { in_overflow: 1,
+      state_at: new Date(Date.now() - 600e3).toISOString() } }), meta: {}, alerts: [] },
+   (html) => {
+     if (!html.replace(/<!-- -->/g, "").includes("overflowing")) throw new Error("overflow pill missing");
+   }],
   ["CameraDetailView · recorder fault is not shown as down", D.CameraDetailView, {
     cam: CAM({ state: { reachability: { value: "recorder_fault" },
                         source_status: { value: "recorder_fault" } } }),

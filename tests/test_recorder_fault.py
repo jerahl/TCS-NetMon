@@ -8,8 +8,10 @@ from sqlalchemy import text
 from netmon import db
 from netmon.api.surveillance import servers, summary
 from netmon.collectors.ess_live import EssLive
-from netmon.collectors.milestone import (RECORDER_FAULT, MilestoneCollector, camera_verdict,
-                                         ess_hardware_wanted)
+from netmon.api.surveillance import camera_detail
+from netmon.collectors.milestone import (ESS_WANTED, RECORDER_FAULT, MilestoneCollector,
+                                         camera_verdict, ess_hardware_wanted)
+from netmon.migrate import discover_migrations
 from netmon.reachability import RECORDER_FAULT as TIER, classify
 from tests.conftest import create_core_tables
 from tests.test_milestone import FakeMs, _engine
@@ -210,3 +212,98 @@ def test_servers_and_summary_count_recorder_faults(tmp_path):
     rows = servers(engine=e, _user=None)
     assert [r["cameras_recorder_fault"] for r in rows] == [1]
     assert summary(engine=e, _user=None)["servers_recorder_fault"] == 1
+
+
+# ---------------------------------------------------------- §6 overflow ---
+
+OV_NAMES = {"t-cam-ok": "CommunicationStarted", "t-ov-begin": "FeedOverflowBegin",
+            "t-ov-stop": "FeedOverflowStopped"}
+
+
+def test_cycle_subscription_asks_for_overflow_but_live_does_not():
+    assert ESS_WANTED["cameras"]("FeedOverflowBegin")
+    assert ESS_WANTED["cameras"]("CommunicationError")
+    from netmon.collectors.ess_live import ess_camera_wanted
+    assert not ess_camera_wanted("FeedOverflowBegin")
+
+
+def _overflow_cycle(e, states):
+    fake = FakeMs()
+    fake.servers = [{"id": "RS1", "running": True}]
+    fake.cameras_data = [{"id": "CAM1", "recordingEnabled": True},
+                         {"id": "CAM2", "recordingEnabled": True}]
+    col = MilestoneCollector(e, fake, ess_enabled=True)
+
+    async def names():
+        return OV_NAMES
+    col._event_type_names = names
+    import netmon.collectors.milestone as mod
+    original, mod.MilestoneEss = mod.MilestoneEss, _fake_ess(states)
+    try:
+        asyncio.run(col.run_once())
+    finally:
+        mod.MilestoneEss = original
+    return col
+
+
+def test_overflow_states_are_stored_per_camera(tmp_path):
+    e = _engine(tmp_path)
+    _seed_hw(e)
+    _overflow_cycle(e, [
+        {"source": "cameras/CAM1", "type": "t-cam-ok", "time": ERR_T},
+        {"source": "cameras/CAM1", "type": "t-ov-begin", "time": "2026-12-09T21:00:00Z"},
+        {"source": "cameras/CAM2", "type": "t-ov-stop", "time": "2026-12-09T20:00:00Z"},
+    ])
+    rows = {r["h"]: r for r in db.fetch_all(
+        e, "SELECT d.milestone_hardware_id h, f.in_overflow, f.state_at FROM camera_feed_overflow f "
+           "JOIN devices d ON d.id = f.device_id")}
+    assert rows["CAM1"]["in_overflow"] == 1 and rows["CAM2"]["in_overflow"] == 0
+    assert str(rows["CAM1"]["state_at"]).startswith("2026-12-09 21:00")
+    cam = db.fetch_one(e, "SELECT id FROM devices WHERE milestone_hardware_id='CAM1'")["id"]
+    assert camera_detail(cam, engine=e, _user=None)["feed_overflow"]["in_overflow"] == 1
+
+
+def test_a_failed_snapshot_leaves_the_overflow_rows(tmp_path):
+    e = _engine(tmp_path)
+    _seed_hw(e)
+    col = _overflow_cycle(e, [{"source": "cameras/CAM1", "type": "t-ov-begin",
+                               "time": "2026-12-09T21:00:00Z"}])
+
+    async def no_ess():
+        return None
+    col._ess_state = no_ess
+    col._ess_overflow = None
+    asyncio.run(col.run_once())
+    assert db.fetch_one(e, "SELECT COUNT(*) n FROM camera_feed_overflow")["n"] == 1
+
+
+def test_servers_count_overflowing_and_recent(tmp_path):
+    from datetime import datetime, timedelta
+    e = _engine(tmp_path)
+    fake = FakeMs()
+    fake.servers = [{"id": "RS1", "running": True}]
+    fake.cameras_data = [{"id": "CAM1", "recordingEnabled": True}]
+    asyncio.run(MilestoneCollector(e, fake, ess_enabled=False).run_once())
+    now = datetime.utcnow()
+    with e.begin() as c:
+        c.execute(text("UPDATE cameras SET recording_server_device_id = "
+                       "(SELECT id FROM devices WHERE milestone_hardware_id = 'RS1')"))
+        c.execute(text("INSERT INTO devices (name, site, device_type, enabled, milestone_hardware_id) "
+                       "VALUES ('CAM-x','BHS','camera',1,'CAMX'), ('CAM-y','BHS','camera',1,'CAMY')"))
+        c.execute(text("INSERT INTO cameras (device_id, recording_server_device_id) SELECT d.id, "
+                       "(SELECT id FROM devices WHERE milestone_hardware_id='RS1') FROM devices d "
+                       "WHERE d.milestone_hardware_id IN ('CAMX','CAMY')"))
+        for hw, flag, at in (("CAM1", 1, now), ("CAMX", 0, now - timedelta(hours=2)),
+                             ("CAMY", 0, now - timedelta(days=3))):
+            c.execute(text("INSERT INTO camera_feed_overflow (device_id, in_overflow, state_at, updated_at) "
+                           "SELECT id, :f, :t, :t FROM devices WHERE milestone_hardware_id = :h"),
+                      {"f": flag, "t": at, "h": hw})
+    row = servers(engine=e, _user=None)[0]
+    assert (row["cameras_overflowing"], row["cameras_overflowed_24h"]) == (1, 2)
+    assert summary(engine=e, _user=None)["servers_overflowing"] == 1
+
+
+def test_048_migration_has_a_rollback_note():
+    sql = {m.version: m for m in discover_migrations()}["048"].path.read_text()
+    assert "CREATE TABLE IF NOT EXISTS camera_feed_overflow" in sql
+    assert "rollback:" in sql and "DROP TABLE IF EXISTS camera_feed_overflow" in sql
