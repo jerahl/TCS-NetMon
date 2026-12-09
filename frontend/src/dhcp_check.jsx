@@ -22,6 +22,7 @@ export function useDhcpCheck(id) {
   React.useEffect(() => {
     let live = true;
     setCheck(null);
+    if (!id) return undefined;
     getJSON(`/api/ddi/mac-check/${id}`)
       .then((c) => live && setCheck(c))
       .catch(() => { /* the note stays hidden; the check is advisory */ });
