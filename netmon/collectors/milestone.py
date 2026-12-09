@@ -93,7 +93,66 @@ def ess_recorder_wanted(name: str) -> bool:
     return name.startswith(_RS_PREFIXES)
 
 
-ESS_WANTED = {"cameras": ess_camera_wanted, "recordingServers": ess_recorder_wanted}
+# Device-level ("hardware") Communication states (spec 31). Two families exist
+# on this estate — `…Hardware` and `…Hw`, separate state groups — and either can
+# be the one a device reports, so both are read.
+HW_COMM_STARTED = frozenset({"CommunicationStartedHardware", "CommunicationStartedHw"})
+HW_COMM_NAMES = HW_COMM_STARTED | frozenset({
+    "CommunicationErrorHardware", "CommunicationStoppedHardware",
+    "CommunicationErrorHw", "CommunicationStoppedHw"})
+
+#: A camera whose own Communication state says down while its device reported
+#: communication started *after* that error (spec 31). The device is talking to
+#: the recorder; what failed is the recorder — on this estate, "writing to
+#: database failed" in the Management Client. Not a camera outage: no alert rule
+#: matches it and it does not feed camera automation.
+RECORDER_FAULT = ("recorder_fault", "warn")
+
+
+def ess_hardware_wanted(name: str) -> bool:
+    return name in HW_COMM_NAMES
+
+
+ESS_WANTED = {"cameras": ess_camera_wanted, "recordingServers": ess_recorder_wanted,
+              "hardware": ess_hardware_wanted}
+
+
+def camera_verdict(cam_name: str, cam_time: Any, hw_name: str | None,
+                   hw_time: Any) -> tuple[str, str] | None:
+    """`(source_status, severity)` for one camera from its own and its device's
+    Communication state (spec 31). None when the camera state is not a
+    Communication verdict.
+
+    Down only when the camera's error stands on its own. If its device reported
+    communication started after the camera's error, the device is reachable and
+    the recorder is what failed, so the camera is `recorder_fault`. Times that
+    cannot be compared leave the camera's own verdict in place.
+    """
+    verdict = ESS_COMMUNICATION.get(cam_name or "")
+    if verdict is None or verdict[0] != "down":
+        return verdict
+    ct = cam_time if isinstance(cam_time, datetime) else _ess_time(cam_time)
+    ht = hw_time if isinstance(hw_time, datetime) else _ess_time(hw_time)
+    if hw_name in HW_COMM_STARTED and ct and ht and ht > ct:
+        return RECORDER_FAULT
+    return verdict
+
+
+def newer_hw_state(cur: tuple[str, Any] | None, name: str, when: Any) -> tuple[str, Any]:
+    """Keep the newest device Communication state across the two families."""
+    t = when if isinstance(when, datetime) else _ess_time(when)
+    if cur is None or (t and (cur[1] is None or t > cur[1])):
+        return (name, t)
+    return cur
+
+
+def camera_parents(engine: Engine) -> dict[str, str]:
+    """Milestone camera id → its hardware (device) id, both lower-cased."""
+    return {str(r["cam"]).lower(): str(r["hw"]).lower() for r in db.fetch_all(
+        engine,
+        "SELECT d.milestone_hardware_id AS cam, c.hardware_id AS hw FROM cameras c "
+        "JOIN devices d ON d.id = c.device_id WHERE c.hardware_id IS NOT NULL "
+        "AND d.milestone_hardware_id IS NOT NULL")}
 
 log = logging.getLogger("netmon.collectors.milestone")
 
@@ -965,7 +1024,8 @@ class MilestoneCollector(Collector):
         is visible rather than silent (§4.5).
         """
         try:
-            ess = MilestoneEss(self.client, resource_types=("cameras", "recordingServers"),
+            ess = MilestoneEss(self.client,
+                               resource_types=("cameras", "recordingServers", "hardware"),
                                wanted=ESS_WANTED if self.ess_narrow else None,
                                open_timeout=self.ess_open_timeout)
             async with ess.connect() as conn:
@@ -991,6 +1051,11 @@ class MilestoneCollector(Collector):
             names = await self._event_type_names()
             cams: dict[str, tuple[str, str]] = {}
             servers: dict[str, dict] = {}
+            # Camera and device Communication states, kept with their times so
+            # a camera error the device has since outlived reads as a recorder
+            # fault, not a camera outage (spec 31).
+            cam_comm: dict[str, tuple[str, Any]] = {}
+            hw_comm: dict[str, tuple[str, Any]] = {}
             for st in states:
                 source = str(st.get("source") or "")
                 guid = source.split("/")[-1]
@@ -1009,9 +1074,19 @@ class MilestoneCollector(Collector):
                     if when and (row.get("states_at") is None or when > row["states_at"]):
                         row["states_at"] = when
                 elif source.startswith("cameras/"):
-                    verdict = ESS_COMMUNICATION.get(name)
-                    if verdict:
-                        cams[guid] = verdict
+                    if name in ESS_COMMUNICATION:
+                        cam_comm[guid] = (name, st.get("time"))
+                elif source.startswith("hardware/"):
+                    if name in HW_COMM_NAMES:
+                        hw_comm[guid.lower()] = newer_hw_state(
+                            hw_comm.get(guid.lower()), name, st.get("time"))
+            parents = camera_parents(self.engine) if hw_comm else {}
+            for guid, (name, when) in cam_comm.items():
+                hw = hw_comm.get(parents.get(guid.lower(), ""))
+                verdict = camera_verdict(name, when, hw[0] if hw else None,
+                                         hw[1] if hw else None)
+                if verdict:
+                    cams[guid] = verdict
             return cams, servers
         except Exception as exc:                      # noqa: BLE001 — enrichment
             # `%s` on a bare TimeoutError renders as the empty string, and 212

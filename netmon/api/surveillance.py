@@ -92,6 +92,8 @@ def summary(engine: Engine = Depends(get_engine), _user=Depends(require_role(Rol
         # Recorders on a different XProtect release from the management server
         # (spec 28 §2) — the upgrade that missed one.
         "servers_version_behind": _versions_behind(engine),
+        # Spec 31: recorders failing at least one camera whose device is fine.
+        "servers_recorder_fault": _recorders_with_fault(engine),
         # Open Milestone Alarm Manager alarms (spec 28 §1); None until the
         # collector has read them once, never a confident 0.
         **_milestone_alarm_counts(engine),
@@ -316,6 +318,7 @@ def camera_sites(
                SUM(CASE WHEN reach.value = 'down_confirmed' THEN 1 ELSE 0 END) AS down_confirmed,
                SUM(CASE WHEN reach.value = 'down_source_only' THEN 1 ELSE 0 END) AS down_source_only,
                SUM(CASE WHEN reach.value = 'down_network_only' THEN 1 ELSE 0 END) AS down_network_only,
+               SUM(CASE WHEN reach.value = 'recorder_fault' THEN 1 ELSE 0 END) AS recorder_fault,
                SUM(CASE WHEN src.value = 'blind' THEN 1 ELSE 0 END) AS blind,
                SUM(CASE WHEN rec.value = 'up' THEN 1 ELSE 0 END) AS recording
         FROM cameras c
@@ -435,6 +438,7 @@ def camera_groups(
                SUM(CASE WHEN reach.value = 'down_confirmed' THEN 1 ELSE 0 END) AS down_confirmed,
                SUM(CASE WHEN reach.value = 'down_source_only' THEN 1 ELSE 0 END) AS down_source_only,
                SUM(CASE WHEN reach.value = 'down_network_only' THEN 1 ELSE 0 END) AS down_network_only,
+               SUM(CASE WHEN reach.value = 'recorder_fault' THEN 1 ELSE 0 END) AS recorder_fault,
                SUM(CASE WHEN src.value = 'blind' THEN 1 ELSE 0 END) AS blind,
                SUM(CASE WHEN rec.value = 'up' THEN 1 ELSE 0 END) AS recording
         FROM camera_groups g
@@ -954,20 +958,37 @@ def _server_rows(engine: Engine) -> list[dict]:
         # updated_at ages the facts. No iDRAC configured → all NULL → "—".
         "hws.value AS hw_state, hws.updated_at AS hw_state_at, hw.drives_total AS hw_drives_total, "
         "hw.drives_bad AS hw_drives_bad, hw.drives_predicted AS hw_drives_predicted, "
-        "hw.updated_at AS hw_updated_at "
+        "hw.updated_at AS hw_updated_at, "
+        "COALESCE(cnt.cameras_recorder_fault, 0) AS cameras_recorder_fault "
         "FROM recording_servers rs JOIN devices d ON d.id = rs.device_id "
         "LEFT JOIN device_state st ON st.device_id = rs.device_id AND st.dimension = 'source_status' "
         "LEFT JOIN device_state hws ON hws.device_id = rs.device_id AND hws.dimension = 'hardware' "
         "LEFT JOIN server_hardware hw ON hw.device_id = rs.device_id "
         "LEFT JOIN (SELECT c.recording_server_device_id AS rsid, COUNT(*) AS total, "
-        "                  SUM(CASE WHEN stx.value = 'up' THEN 1 ELSE 0 END) AS recording "
+        "                  SUM(CASE WHEN stx.value = 'up' THEN 1 ELSE 0 END) AS recording, "
+        # Spec 31: cameras whose device talks but this recorder failed them.
+        "                  SUM(CASE WHEN srx.value = 'recorder_fault' THEN 1 ELSE 0 END) "
+        "                      AS cameras_recorder_fault "
         "           FROM cameras c "
         "           LEFT JOIN device_state stx ON stx.device_id = c.device_id "
         "                AND stx.dimension = 'recording' "
+        "           LEFT JOIN device_state srx ON srx.device_id = c.device_id "
+        "                AND srx.dimension = 'source_status' "
         "           WHERE c.recording_server_device_id IS NOT NULL "
         "           GROUP BY c.recording_server_device_id) cnt "
         "  ON cnt.rsid = rs.device_id "
         "ORDER BY d.site, d.name")]
+
+
+def _recorders_with_fault(engine: Engine) -> int:
+    """Recorders with at least one camera in `recorder_fault` (spec 31)."""
+    row = db.fetch_one(
+        engine,
+        "SELECT COUNT(DISTINCT c.recording_server_device_id) AS n FROM cameras c "
+        "JOIN devices d ON d.id = c.device_id AND d.enabled = 1 "
+        "JOIN device_state s ON s.device_id = c.device_id AND s.dimension = 'source_status' "
+        "WHERE s.value = 'recorder_fault' AND c.recording_server_device_id IS NOT NULL")
+    return int((row or {}).get("n") or 0)
 
 
 @router.get("/milestone-alarms")

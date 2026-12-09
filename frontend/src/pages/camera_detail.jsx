@@ -41,6 +41,9 @@ const STATUS = {
     hint: "Milestone cannot reach it; the network can — platform-side, not a dead camera" },
   down_network_only: { label: "No ICMP", tone: "warn",
     hint: "does not answer ping while Milestone is content — most camera models never do" },
+  // Spec 31: the camera's device is talking; its recorder failed it.
+  recorder_fault: { label: "Recorder fault", tone: "warn",
+    hint: "the camera is talking to Milestone, but its recording server failed it (Management Client: writing to database failed) — a recorder problem, not a camera one" },
   unknown: { label: "Unknown", tone: "", hint: "no probe has an opinion" },
 };
 

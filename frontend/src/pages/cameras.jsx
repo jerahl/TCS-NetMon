@@ -34,6 +34,7 @@ const TIER_SEV = {
   down_confirmed: "crit",
   down_source_only: "crit",
   down_network_only: "warn",
+  recorder_fault: "warn",
 };
 // The filter vocabulary the removed Cameras tab carried as chips. Kept whole,
 // as a select rather than a chip row, because the navigator rail is 380px and
@@ -44,6 +45,7 @@ export const STATUS_FILTERS = [
   ["down_confirmed", "Down — both probes agree"],
   ["down_source_only", "Milestone down — network reaches it"],
   ["down_network_only", "No ICMP"],
+  ["recorder_fault", "Recorder fault — camera fine, recorder failing it"],
   ["blind", "Blind — no Milestone verdict"],
   ["stale", "Milestone status stale"],
   ["up", "Up"],
@@ -100,6 +102,7 @@ const TIER_LABEL = {
   down_confirmed: "Down — Milestone and ICMP agree it is unreachable",
   down_source_only: "Milestone down — the network reaches it, Milestone cannot",
   down_network_only: "No ICMP — never answers ping; most camera models never do",
+  recorder_fault: "Recorder fault — the camera talks to Milestone; its recording server failed it",
 };
 
 // Milestone's verdict for this camera has not been re-confirmed within the

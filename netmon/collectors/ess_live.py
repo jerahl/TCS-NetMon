@@ -70,7 +70,9 @@ from netmon import db, health
 # rather than re-declared so the snapshot path and this one can never drift into
 # disagreeing about what "CommunicationStopped" means. `milestone` does not
 # import this module, so the dependency runs one way only.
-from netmon.collectors.milestone import ESS_COMMUNICATION, ess_camera_wanted
+from netmon.collectors.milestone import (ESS_COMMUNICATION, HW_COMM_NAMES, camera_parents,
+                                         camera_verdict, ess_camera_wanted,
+                                         ess_hardware_wanted, newer_hw_state)
 from netmon.collectors.milestone_client import MilestoneClient
 from netmon.collectors.ws import ResilientWebSocket
 from netmon.collectors.ws_milestone import MilestoneEss
@@ -94,8 +96,12 @@ class EssLive:
         self.watchdog_s = max(30.0, watchdog_s)
         self.registry_refresh_s = max(60.0, registry_refresh_s)
 
-        self.ess = MilestoneEss(client, resource_types=("cameras",),
-                                wanted={"cameras": ess_camera_wanted} if narrow else None,
+        # Device ("hardware") Communication states too (spec 31): a camera error
+        # its device has since outlived is a recorder fault, not a camera down,
+        # and the device's recovery can arrive as a later event of its own.
+        self.ess = MilestoneEss(client, resource_types=("cameras", "hardware"),
+                                wanted={"cameras": ess_camera_wanted,
+                                        "hardware": ess_hardware_wanted} if narrow else None,
                                 open_timeout=open_timeout)
         # Narrowed to camera Communication events, the stream is quiet for
         # minutes at a time, so the watchdog no longer means "dead": it sends a
@@ -113,7 +119,14 @@ class EssLive:
         self._pending: dict[int, tuple[str, str]] = {}
         self._names: dict[str, str] = {}
         self._registry: dict[str, int] = {}
+        self._registry_lc: dict[str, int] = {}
         self._registry_at = 0.0
+        #: Spec 31. Latest Communication state per camera and per device, and
+        #: camera → device, so either side's change re-decides the camera.
+        self._cam_comm: dict[str, tuple[str, Any]] = {}
+        self._hw_comm: dict[str, tuple[str, Any]] = {}
+        self._parents: dict[str, str] = {}
+        self._children: dict[str, list[str]] = {}
 
         # Observability, all bounded. `seen` counts event *types*, never
         # payloads — the same rule ws_milestone.observe_event_types follows.
@@ -235,6 +248,12 @@ class EssLive:
             "WHERE enabled = 1 AND device_type = 'camera' "
             "AND milestone_hardware_id IS NOT NULL AND milestone_hardware_id <> ''")
         self._registry = {str(r["milestone_hardware_id"]): int(r["id"]) for r in rows}
+        self._registry_lc = {k.lower(): v for k, v in self._registry.items()}
+        self._parents = camera_parents(self.engine)
+        children: dict[str, list[str]] = {}
+        for cam, hw in self._parents.items():
+            children.setdefault(hw, []).append(cam)
+        self._children = children
         self._registry_at = time.time()
 
     # ── the hot path ──────────────────────────────────────────────────────
@@ -270,15 +289,31 @@ class EssLive:
         states must not be counted as stream traffic.
         """
         source = str(st.get("source") or "")
+        if source.startswith("hardware/"):
+            return self._stage_hardware(source, st, live=live)
         if not source.startswith("cameras/"):
             return False
         name = self._names.get(str(st.get("type"))) or ""
         if live:
             self._count(name or "<unknown-type>")
-        verdict = ESS_COMMUNICATION.get(name)
+        if name not in ESS_COMMUNICATION:
+            return False
+        guid = source.split("/")[-1]
+        self._cam_comm[guid.lower()] = (name, st.get("time"))
+        return self._stage_camera(guid)
+
+    def _stage_camera(self, guid: str) -> bool:
+        """Decide one camera from its own and its device's state (spec 31)."""
+        cam = self._cam_comm.get(guid.lower())
+        if cam is None:
+            return False
+        hw = self._hw_comm.get(self._parents.get(guid.lower(), ""))
+        verdict = camera_verdict(cam[0], cam[1], hw[0] if hw else None, hw[1] if hw else None)
         if verdict is None:
             return False
-        device_id = self._registry.get(source.split("/")[-1])
+        device_id = self._registry.get(guid)
+        if device_id is None:
+            device_id = self._registry_lc.get(guid.lower())
         if device_id is None:
             # A camera Milestone knows and the registry does not. Real and worth
             # counting — it means an import is behind — but not an error here.
@@ -286,6 +321,20 @@ class EssLive:
             return False
         self._pending[device_id] = verdict
         return True
+
+    def _stage_hardware(self, source: str, st: dict, *, live: bool) -> bool:
+        """A device's Communication state changed: re-decide its cameras."""
+        name = self._names.get(str(st.get("type"))) or ""
+        if live:
+            self._count(name or "<unknown-type>")
+        if name not in HW_COMM_NAMES:
+            return False
+        hw = source.split("/")[-1].lower()
+        self._hw_comm[hw] = newer_hw_state(self._hw_comm.get(hw), name, st.get("time"))
+        staged = False
+        for cam in self._children.get(hw, ()):
+            staged = self._stage_camera(cam) or staged
+        return staged
 
     def _count(self, kind: str) -> None:
         # Bounded: an unbounded counter keyed on a remote system's strings is a

@@ -1856,7 +1856,7 @@ def test_ess_snapshot_subscription_is_narrowed_unless_switched_off(tmp_path, nar
     finally:
         mod.MilestoneEss = original
     assert seen["wanted"] == (ESS_WANTED if narrow else None)
-    assert seen["resource_types"] == ("cameras", "recordingServers")
+    assert seen["resource_types"] == ("cameras", "recordingServers", "hardware")
 
 
 def test_token_falls_back_to_the_api_gateway_idp_path():

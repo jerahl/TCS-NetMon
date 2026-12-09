@@ -149,7 +149,8 @@ export function SurveillancePage({ query = {} }) {
     { id: "servers", label: "Recording Servers", badge: fmtN(summary.servers_total),
       // A recorder left on an older XProtect release (spec 28 §2) is a warning,
       // not an outage — it never outranks a recorder that is down.
-      kind: !rsAllUp ? "err" : summary.servers_version_behind ? "warn" : "" },
+      kind: !rsAllUp ? "err"
+        : summary.servers_version_behind || summary.servers_recorder_fault ? "warn" : "" },
     { id: "storage", label: "Storage" },
     // NetMon's own surveillance alerts plus Milestone's open Alarm Manager
     // alarms (spec 28) — both live on this tab, so the badge counts both, and
@@ -218,22 +219,28 @@ export function SurveillancePage({ query = {} }) {
           <StatCell label="Cameras online" source="milestone-ess"
                     value={cs.up ?? "—"} unit={`/ ${fmtN(summary.cameras_total)}`}
                     severity={camsDown > 0 ? "crit" : undefined}
-                    sub={camsDown || cs.down_network_only || cs.blind
+                    sub={camsDown || cs.down_network_only || cs.blind || cs.recorder_fault
                       ? [num(cs.down_confirmed) ? `${cs.down_confirmed} down` : null,
                          num(cs.down_source_only) ? `${cs.down_source_only} not recording` : null,
+                         // Spec 31: counted apart — the camera is fine, its recorder is not.
+                         num(cs.recorder_fault) ? `${cs.recorder_fault} recorder fault` : null,
                          num(cs.down_network_only) ? `${cs.down_network_only} no ICMP` : null,
                          num(cs.blind) ? `${cs.blind} blind` : null].filter(Boolean).join(" · ")
                       : "every camera reachable"}
-                    subTone={camsDown > 0 ? "err" : cs.down_network_only || cs.blind ? "warn" : "ok"} />
+                    subTone={camsDown > 0 ? "err"
+                      : cs.down_network_only || cs.blind || cs.recorder_fault ? "warn" : "ok"} />
           <StatCell label="Recording servers" source="milestone"
                     value={summary.servers_up} unit={`/ ${summary.servers_total}`}
                     severity={rsAllUp ? undefined : "crit"}
                     sub={summary.servers_total === 0 ? "none linked yet"
                       : !rsAllUp ? `${summary.servers_down} not up`
+                      : summary.servers_recorder_fault
+                        ? `all online · ${summary.servers_recorder_fault} failing cameras`
                       : summary.servers_version_behind
                         ? `all online · ${summary.servers_version_behind} on an older release`
                         : "all online"}
-                    subTone={rsAllUp ? (summary.servers_version_behind ? "warn" : "ok") : "err"} />
+                    subTone={rsAllUp ? (summary.servers_version_behind || summary.servers_recorder_fault
+                      ? "warn" : "ok") : "err"} />
           <StatCell label="Active alarms" source="netmon"
                     value={alarms ? alarms.length : null}
                     severity={alarmCrit > 0 ? "crit" : undefined}
@@ -826,10 +833,12 @@ export function ServersTab({ rows, managementVersion }) {
   // compares recorders to each other and says "configured" in words.
   const maxGb = Math.max(0, ...rows.map((r) => Number(r.storage_total_gb) || 0));
   const behind = rows.filter((r) => r.version_behind).length;
+  const faulting = rows.filter((r) => Number(r.cameras_recorder_fault) > 0).length;
   return (
     <Card title="Recording servers" source="milestone"
           kicker={`${rows.length} recording server(s)`
-                  + (behind ? ` · ${behind} on an older XProtect release` : "")}>
+                  + (behind ? ` · ${behind} on an older XProtect release` : "")
+                  + (faulting ? ` · ${faulting} failing camera(s)` : "")}>
       {rows.length === 0 ? <div className="msg">No recording servers cached.</div> : (
         <table className="grid nvr-tbl">
           <thead><tr><th></th><th>Server</th><th>Site</th><th>Cameras</th><th>Recording</th>
@@ -841,7 +850,15 @@ export function ServersTab({ rows, managementVersion }) {
                 <td><StateDot value={s.status} /></td>
                 <td>{s.name}<div className="dim mono" style={{ fontSize: 11 }}>{s.hostname || ""}</div></td>
                 <td>{s.site || "—"}</td>
-                <td className="mono">{s.chans_total ?? "—"}</td>
+                <td className="mono">{s.chans_total ?? "—"}
+                  {/* Spec 31: cameras whose device talks but this recorder failed
+                      them — a recorder problem, so it is shown here. */}
+                  {Number(s.cameras_recorder_fault) > 0 && (
+                    <div><a className="state-pill warn"
+                            href="#/cameras?status=recorder_fault"
+                            title={"Cameras that are talking to Milestone, but this recording server "
+                              + "failed them (Management Client: writing to database failed)."}>
+                      {s.cameras_recorder_fault} recorder fault</a></div>)}</td>
                 <td className="mono">{s.chans_recording ?? "—"}</td>
                 <td><EssState value={s.service_state} at={s.states_at} /></td>
                 <td><EssState value={s.cpu_state} at={s.states_at} /></td>
