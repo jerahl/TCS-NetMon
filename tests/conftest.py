@@ -27,7 +27,10 @@ CREATE TABLE devices (
     pf_node_mac TEXT,
     milestone_hardware_id TEXT,
     rconfig_device_id TEXT,
-    threecx_ref TEXT
+    threecx_ref TEXT,
+    milestone_missing_since TIMESTAMP,
+    retired_at TIMESTAMP,
+    retired_reason TEXT
 )
 """
 
