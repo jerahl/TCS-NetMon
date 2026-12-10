@@ -327,6 +327,10 @@ ess_live_watchdog_s = 180
 # it buys latency, never a fabricated value — a connect that never completes
 # still degrades honestly.
 ess_open_timeout = 30
+# How long each Events/State command (getState and the two before it) may take
+# to answer, seconds. Usually ~3s; measured at 20.9s, which the old fixed 20s
+# counted as a failed snapshot.
+ess_command_timeout = 45
 # A camera's ESS verdict not re-confirmed for this long, seconds, reads `stale`
 # (neither up nor down) and stops driving alerts and automation. Keeps a dead
 # event feed from freezing every camera at its last verdict. 0 disables.

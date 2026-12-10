@@ -216,6 +216,15 @@ Ported from `reference/zabbix/milestone/*`.
     73%, with a ~25h near-total outage on 09-15/16 — while the Config API on the
     same gateway answered every cycle, so the fault is the ESS upgrade rather
     than reachability or auth. Restarting the service did not reliably clear it.
+  - *Command ceiling:* `ess_command_timeout` (default 45s) bounds each
+    command's answer. It was a fixed 20s; the Event Server usually answers
+    getState in ~3s but has taken 20.9s (2026-12-10), so slow answers were
+    being counted as failed snapshots.
+  - *No state published:* a camera Milestone lists but a successful snapshot
+    carries no Communication state for reads `unknown` (source
+    `milestone-ess`), replacing whatever it held. 113 cameras the Event Server
+    publishes nothing for otherwise kept the `blind` from the 2026-12-08
+    upgrade outage, or a lapsed `stale`, indefinitely.
     The setting is the knob to reach for when that warning is in the log; the
     structural fix is `ess_live`, which makes one handshake instead of 720 a day.
     Registered in the settings overlay, so it is editable from `#/settings` and
@@ -310,9 +319,11 @@ Ported from `reference/zabbix/milestone/*`.
     API returns `view_count: null` (unknown), never 0.
 - **Config:** `[milestone] enabled, host, user, pass, scheme, client_id,
   verify_ssl, interval_s, identity_batch, identity_concurrency, ess_live,
-  ess_live_flush_s, ess_live_watchdog_s, ess_open_timeout, ess_enabled,
+  ess_live_flush_s, ess_live_watchdog_s, ess_open_timeout,
+  ess_command_timeout, ess_enabled,
   ess_stale_after_s, views_enabled, views_interval_s`.
-  `ess_enabled`, `ess_live`, `ess_open_timeout` and `ess_stale_after_s` are in
+  `ess_enabled`, `ess_live`, `ess_open_timeout`, `ess_command_timeout` and
+  `ess_stale_after_s` are in
   the settings overlay;
   `ess_live` registers a supervised task at startup, so it is flagged "needs
   service restart" rather than picked up by Apply.
@@ -324,6 +335,12 @@ Both collectors are standalone-runnable
 
 * **`milestone_ess_snapshot`** is its own `collector_health` row: the per-cycle Events & State `getState` snapshot, success or failure with its reason. The cycle still survives a failed snapshot; this row is what makes the failure show on NetMon Status. The overview carries `ess_snapshots_1h` / `ess_snapshot_failures_1h`.
 * **Cameras Milestone no longer lists** are marked `source_status = removed` and, after `retire_missing_after_s` (default 24 h), disabled with `retired_at` / `retired_reason`. They are re-enabled if Milestone lists them again; an operator's own disable is never touched. If more than max(25, 10%) vanish at once, nothing is marked and `retire_guard` is added to `degraded`.
+
+### Recorder fault (spec 31)
+
+The Events & State subscription also reads device ("hardware") Communication states. A camera whose `CommunicationError`/`Stopped` is older than its device's `CommunicationStartedHardware`/`Hw` is `source_status = recorder_fault`: the device talks, and the recorder failed it (Management Client: "writing to database failed"). It's its own reachability tier, matches no alert rule, and is flagged on the recorder in the Servers tab. `camera_verdict()` is shared by the cycle and `ess_live`.
+
+The cycle's snapshot also reads camera `FeedOverflowBegin`/`FeedOverflowStopped` into `camera_feed_overflow` (migration 048, replaced only after a good snapshot), shown per recorder on the Servers tab. `ess_live` does not subscribe to overflow.
 
 ## Camera operations (`netmon/cameras/`) — the one write to hardware
 

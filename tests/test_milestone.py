@@ -1482,6 +1482,28 @@ def test_ess_open_timeout_reaches_the_socket(tmp_path):
     assert seen["open_timeout"] == 75.0
 
 
+def test_ess_command_timeout_reaches_the_socket(tmp_path):
+    """Was a fixed 20s; the Event Server has answered getState in 20.9s."""
+    engine = _engine(tmp_path)
+    assert MilestoneCollector(engine, FakeMs()).ess_command_timeout == 45.0
+    col = MilestoneCollector(engine, FakeMs(), ess_enabled=True, ess_command_timeout=90.0)
+    seen = {}
+
+    class Spy:
+        def __init__(self, client, **kw):
+            seen.update(kw)
+            raise TimeoutError()
+
+    import netmon.collectors.milestone as mod
+    original, mod.MilestoneEss = mod.MilestoneEss, Spy
+    try:
+        asyncio.run(col._ess_state())
+    finally:
+        mod.MilestoneEss = original
+
+    assert seen["command_timeout"] == 90.0
+
+
 def test_the_snapshot_can_be_switched_off_without_a_deploy(tmp_path):
     """`ess_enabled` was documented as config for months but never read.
 
@@ -1770,6 +1792,55 @@ def test_the_ess_recovering_replaces_stale_with_a_verdict(tmp_path):
     assert _state(engine, "source_status")["CAM1"]["value"] == "up"
 
 
+def test_a_camera_the_snapshot_omits_drops_its_old_verdict(tmp_path):
+    """2026-12-10: 113 cameras the Event Server publishes no state for kept the
+    `blind` written during the 12-08 upgrade outage (and its source_blind
+    alerts), or a `stale` reading from that afternoon, two days after the
+    snapshot was answering normally for every recorder. A good snapshot that
+    omits a camera says "no state published" — `unknown`, not blind or down."""
+    engine = _engine(tmp_path)
+    fake = FakeMs()
+    fake.cameras_data = [{"id": "CAM1", "recordingEnabled": True},
+                         {"id": "CAM2", "recordingEnabled": True},
+                         {"id": "CAM3", "recordingEnabled": True}]
+    with engine.begin() as c:
+        c.execute(text("INSERT INTO devices (name, site, device_type, enabled, milestone_hardware_id) "
+                       "VALUES ('CAM-2','BHS','camera',1,'CAM2'), ('CAM-3','BHS','camera',1,'CAM3')"))
+    col = MilestoneCollector(engine, fake, ess_enabled=True, views_enabled=False)
+    verdicts = {"now": None}
+
+    async def ess():
+        return verdicts["now"]
+    col._ess_state = ess
+    asyncio.run(col.run_once())
+    blind_dev, _ = _age_ess_row(engine, "CAM1", "blind", minutes=3000)
+    with engine.begin() as c:
+        c.execute(text("UPDATE device_state SET source = 'milestone' WHERE device_id = :d"),
+                  {"d": blind_dev})
+    _age_ess_row(engine, "CAM2", "stale", minutes=2500)
+    verdicts["now"] = ({"CAM3": ("up", "ok")}, {})
+    asyncio.run(col.run_once())
+    st = _state(engine, "source_status")
+    assert st["CAM1"]["value"] == "unknown" and st["CAM2"]["value"] == "unknown"
+    assert st["CAM3"]["value"] == "up"
+
+
+def test_a_failed_snapshot_leaves_absent_cameras_alone(tmp_path):
+    """No snapshot is no evidence: prior verdicts stay (and age to stale)."""
+    engine = _engine(tmp_path)
+    fake = FakeMs()
+    fake.cameras_data = [{"id": "CAM1", "recordingEnabled": True}]
+    col = MilestoneCollector(engine, fake, ess_enabled=True, views_enabled=False)
+
+    async def no_ess():
+        return None
+    col._ess_state = no_ess
+    asyncio.run(col.run_once())
+    _age_ess_row(engine, "CAM1", "down", minutes=5)
+    asyncio.run(col.run_once())
+    assert _state(engine, "source_status")["CAM1"]["value"] == "down"
+
+
 def test_stale_sweep_can_be_disabled(tmp_path):
     engine = _engine(tmp_path)
     fake = FakeMs()
@@ -1856,7 +1927,7 @@ def test_ess_snapshot_subscription_is_narrowed_unless_switched_off(tmp_path, nar
     finally:
         mod.MilestoneEss = original
     assert seen["wanted"] == (ESS_WANTED if narrow else None)
-    assert seen["resource_types"] == ("cameras", "recordingServers")
+    assert seen["resource_types"] == ("cameras", "recordingServers", "hardware")
 
 
 def test_token_falls_back_to_the_api_gateway_idp_path():
