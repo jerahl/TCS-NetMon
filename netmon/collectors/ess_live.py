@@ -89,7 +89,8 @@ class EssLive:
     def __init__(self, engine: Engine, client: MilestoneClient, *,
                  flush_s: float = 5.0, watchdog_s: float = 180.0,
                  registry_refresh_s: float = 300.0,
-                 open_timeout: float = 30.0, narrow: bool = True) -> None:
+                 open_timeout: float = 30.0, command_timeout: float = 45.0,
+                 narrow: bool = True) -> None:
         self.engine = engine
         self.client = client
         self.flush_s = max(1.0, flush_s)
@@ -102,7 +103,8 @@ class EssLive:
         self.ess = MilestoneEss(client, resource_types=("cameras", "hardware"),
                                 wanted={"cameras": ess_camera_wanted,
                                         "hardware": ess_hardware_wanted} if narrow else None,
-                                open_timeout=open_timeout)
+                                open_timeout=open_timeout,
+                                command_timeout=command_timeout)
         # Narrowed to camera Communication events, the stream is quiet for
         # minutes at a time, so the watchdog no longer means "dead": it sends a
         # getState on the open session (`_on_idle`) and reconnects only if that
@@ -157,6 +159,7 @@ class EssLive:
             # the same one against the same gateway, and a value that has to be
             # raised for the snapshot is already true for the stream.
             open_timeout=float(settings.get("ess_open_timeout") or 30.0),
+            command_timeout=float(settings.get("ess_command_timeout") or 45.0),
             narrow=str(settings.get("ess_narrow", "true")).strip().lower()
             in ("1", "true", "yes", "on"),
         )

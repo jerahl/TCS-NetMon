@@ -728,7 +728,8 @@ class MilestoneCollector(Collector):
     def __init__(self, engine: Engine, client: MilestoneClient, interval_s: float = 120.0,
                  ess_enabled: bool = True, blind_after_failures: int = 3,
                  identity_batch: int = 150, identity_concurrency: int = 6,
-                 ess_open_timeout: float = 30.0, views_enabled: bool = True,
+                 ess_open_timeout: float = 30.0, ess_command_timeout: float = 45.0,
+                 views_enabled: bool = True,
                  views_interval_s: float = 900.0, ess_stale_after_s: float = 1800.0,
                  ess_narrow: bool = True, alarms_enabled: bool = True,
                  alarms_max_pages: int = 10,
@@ -769,6 +770,10 @@ class MilestoneCollector(Collector):
         # gateway's handshake latency is a property of the VMS, not of NetMon —
         # see MilestoneEss.open_timeout for the measurement that set the default.
         self.ess_open_timeout = ess_open_timeout
+        # Per-command ceiling (startSession/addSubscription/getState). Was a
+        # fixed 20s; the Event Server has answered in 20.9s (2026-12-10), so
+        # slow-but-healthy answers were being counted as failed snapshots.
+        self.ess_command_timeout = ess_command_timeout
         self.ess_narrow = ess_narrow
         # One WebSocket getState per cycle (~4 MB on this estate). Default on
         # because it replaces 2,659 stale `blind` rows with a real verdict;
@@ -817,6 +822,7 @@ class MilestoneCollector(Collector):
                    identity_batch=int(s.get("identity_batch", 150) or 0),
                    identity_concurrency=int(s.get("identity_concurrency") or 6),
                    ess_open_timeout=float(s.get("ess_open_timeout") or 30.0),
+                   ess_command_timeout=float(s.get("ess_command_timeout") or 45.0),
                    # Documented as "disableable without a deploy" since it was
                    # written, but nothing ever read it — the only way to stop the
                    # per-cycle snapshot was to edit the code. It matters now that
@@ -1043,7 +1049,8 @@ class MilestoneCollector(Collector):
             ess = MilestoneEss(self.client,
                                resource_types=("cameras", "recordingServers", "hardware"),
                                wanted=ESS_WANTED if self.ess_narrow else None,
-                               open_timeout=self.ess_open_timeout)
+                               open_timeout=self.ess_open_timeout,
+                               command_timeout=self.ess_command_timeout)
             async with ess.connect() as conn:
                 await ess.handshake(conn)
                 states = (ess.initial_state or {}).get("states") or []
@@ -1490,11 +1497,17 @@ class MilestoneCollector(Collector):
                                "milestone"))
             if ess_status is not None:
                 # A camera absent from the snapshot has no Communication state
-                # published, which is not the same as being down.
-                verdict = ess_status.get(str(cam.get("id")))
-                if verdict:
-                    cam_states.append((int(r["id"]), "source_status",
-                                       verdict[0], verdict[1], "milestone-ess"))
+                # published, which is not the same as being down — nor as being
+                # blind: the snapshot just answered. It reads `unknown`, so a
+                # verdict from before cannot linger. Without this, 113 cameras
+                # the Event Server publishes no state for kept the estate-wide
+                # `blind` written during the 2026-12-08 upgrade outage (46, each
+                # holding a source_blind alert) or a reading that lapsed to
+                # `stale` that afternoon (67) — two days after Milestone, all 22
+                # recorders and the other 2,442 cameras were answering normally.
+                verdict = ess_status.get(str(cam.get("id"))) or ("unknown", "unknown")
+                cam_states.append((int(r["id"]), "source_status",
+                                   verdict[0], verdict[1], "milestone-ess"))
         write_states(self.engine, cam_states)
         written += len(cam_states)
         written += self._sweep_stale(now)
