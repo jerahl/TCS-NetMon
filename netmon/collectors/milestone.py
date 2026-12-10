@@ -93,7 +93,78 @@ def ess_recorder_wanted(name: str) -> bool:
     return name.startswith(_RS_PREFIXES)
 
 
-ESS_WANTED = {"cameras": ess_camera_wanted, "recordingServers": ess_recorder_wanted}
+# Device-level ("hardware") Communication states (spec 31). Two families exist
+# on this estate — `…Hardware` and `…Hw`, separate state groups — and either can
+# be the one a device reports, so both are read.
+HW_COMM_STARTED = frozenset({"CommunicationStartedHardware", "CommunicationStartedHw"})
+HW_COMM_NAMES = HW_COMM_STARTED | frozenset({
+    "CommunicationErrorHardware", "CommunicationStoppedHardware",
+    "CommunicationErrorHw", "CommunicationStoppedHw"})
+
+#: A camera whose own Communication state says down while its device reported
+#: communication started *after* that error (spec 31). The device is talking to
+#: the recorder; what failed is the recorder — on this estate, "writing to
+#: database failed" in the Management Client. Not a camera outage: no alert rule
+#: matches it and it does not feed camera automation.
+RECORDER_FAULT = ("recorder_fault", "warn")
+
+
+def ess_hardware_wanted(name: str) -> bool:
+    return name in HW_COMM_NAMES
+
+
+#: Feed overflow (spec 31 §6): the recorder cannot keep up writing a camera's
+#: video — 58,096 overflows across 900 cameras in the week to 2026-12-04, per
+#: the Log Server. A stateful Events & State pair, so the snapshot carries each
+#: camera's current one. Read by the 120 s cycle only: at ~6 events/min across
+#: the estate the live stream would spend its writes on churn.
+FEED_OVERFLOW = {"FeedOverflowBegin": True, "FeedOverflowStopped": False}
+
+
+def ess_camera_cycle_wanted(name: str) -> bool:
+    return name in ESS_COMMUNICATION or name in FEED_OVERFLOW
+
+
+ESS_WANTED = {"cameras": ess_camera_cycle_wanted, "recordingServers": ess_recorder_wanted,
+              "hardware": ess_hardware_wanted}
+
+
+def camera_verdict(cam_name: str, cam_time: Any, hw_name: str | None,
+                   hw_time: Any) -> tuple[str, str] | None:
+    """`(source_status, severity)` for one camera from its own and its device's
+    Communication state (spec 31). None when the camera state is not a
+    Communication verdict.
+
+    Down only when the camera's error stands on its own. If its device reported
+    communication started after the camera's error, the device is reachable and
+    the recorder is what failed, so the camera is `recorder_fault`. Times that
+    cannot be compared leave the camera's own verdict in place.
+    """
+    verdict = ESS_COMMUNICATION.get(cam_name or "")
+    if verdict is None or verdict[0] != "down":
+        return verdict
+    ct = cam_time if isinstance(cam_time, datetime) else _ess_time(cam_time)
+    ht = hw_time if isinstance(hw_time, datetime) else _ess_time(hw_time)
+    if hw_name in HW_COMM_STARTED and ct and ht and ht > ct:
+        return RECORDER_FAULT
+    return verdict
+
+
+def newer_hw_state(cur: tuple[str, Any] | None, name: str, when: Any) -> tuple[str, Any]:
+    """Keep the newest device Communication state across the two families."""
+    t = when if isinstance(when, datetime) else _ess_time(when)
+    if cur is None or (t and (cur[1] is None or t > cur[1])):
+        return (name, t)
+    return cur
+
+
+def camera_parents(engine: Engine) -> dict[str, str]:
+    """Milestone camera id → its hardware (device) id, both lower-cased."""
+    return {str(r["cam"]).lower(): str(r["hw"]).lower() for r in db.fetch_all(
+        engine,
+        "SELECT d.milestone_hardware_id AS cam, c.hardware_id AS hw FROM cameras c "
+        "JOIN devices d ON d.id = c.device_id WHERE c.hardware_id IS NOT NULL "
+        "AND d.milestone_hardware_id IS NOT NULL")}
 
 log = logging.getLogger("netmon.collectors.milestone")
 
@@ -657,7 +728,8 @@ class MilestoneCollector(Collector):
     def __init__(self, engine: Engine, client: MilestoneClient, interval_s: float = 120.0,
                  ess_enabled: bool = True, blind_after_failures: int = 3,
                  identity_batch: int = 150, identity_concurrency: int = 6,
-                 ess_open_timeout: float = 30.0, views_enabled: bool = True,
+                 ess_open_timeout: float = 30.0, ess_command_timeout: float = 45.0,
+                 views_enabled: bool = True,
                  views_interval_s: float = 900.0, ess_stale_after_s: float = 1800.0,
                  ess_narrow: bool = True, alarms_enabled: bool = True,
                  alarms_max_pages: int = 10,
@@ -667,6 +739,9 @@ class MilestoneCollector(Collector):
         self.retire_missing_after_s = max(0.0, float(retire_missing_after_s))
         #: Snapshot outcomes over the last hour, for the overview (spec 30 §1).
         self._ess_window: deque[tuple[float, bool]] = deque()
+        #: Camera GUID → (in_overflow, state time) from the last good snapshot;
+        #: None when the snapshot failed, so the table is left aging (§4.5).
+        self._ess_overflow: dict[str, tuple[bool, Any]] | None = None
         self._ess_error: str | None = None
         self.client = client
         # Open Alarm Manager alarms (spec 28). One paged GET per cycle; off
@@ -695,6 +770,10 @@ class MilestoneCollector(Collector):
         # gateway's handshake latency is a property of the VMS, not of NetMon —
         # see MilestoneEss.open_timeout for the measurement that set the default.
         self.ess_open_timeout = ess_open_timeout
+        # Per-command ceiling (startSession/addSubscription/getState). Was a
+        # fixed 20s; the Event Server has answered in 20.9s (2026-12-10), so
+        # slow-but-healthy answers were being counted as failed snapshots.
+        self.ess_command_timeout = ess_command_timeout
         self.ess_narrow = ess_narrow
         # One WebSocket getState per cycle (~4 MB on this estate). Default on
         # because it replaces 2,659 stale `blind` rows with a real verdict;
@@ -743,6 +822,7 @@ class MilestoneCollector(Collector):
                    identity_batch=int(s.get("identity_batch", 150) or 0),
                    identity_concurrency=int(s.get("identity_concurrency") or 6),
                    ess_open_timeout=float(s.get("ess_open_timeout") or 30.0),
+                   ess_command_timeout=float(s.get("ess_command_timeout") or 45.0),
                    # Documented as "disableable without a deploy" since it was
                    # written, but nothing ever read it — the only way to stop the
                    # per-cycle snapshot was to edit the code. It matters now that
@@ -964,10 +1044,13 @@ class MilestoneCollector(Collector):
         cycle that otherwise succeeded. The caller records the degradation so it
         is visible rather than silent (§4.5).
         """
+        self._ess_overflow = None
         try:
-            ess = MilestoneEss(self.client, resource_types=("cameras", "recordingServers"),
+            ess = MilestoneEss(self.client,
+                               resource_types=("cameras", "recordingServers", "hardware"),
                                wanted=ESS_WANTED if self.ess_narrow else None,
-                               open_timeout=self.ess_open_timeout)
+                               open_timeout=self.ess_open_timeout,
+                               command_timeout=self.ess_command_timeout)
             async with ess.connect() as conn:
                 await ess.handshake(conn)
                 states = (ess.initial_state or {}).get("states") or []
@@ -991,6 +1074,12 @@ class MilestoneCollector(Collector):
             names = await self._event_type_names()
             cams: dict[str, tuple[str, str]] = {}
             servers: dict[str, dict] = {}
+            # Camera and device Communication states, kept with their times so
+            # a camera error the device has since outlived reads as a recorder
+            # fault, not a camera outage (spec 31).
+            cam_comm: dict[str, tuple[str, Any]] = {}
+            hw_comm: dict[str, tuple[str, Any]] = {}
+            overflow: dict[str, tuple[bool, Any]] = {}
             for st in states:
                 source = str(st.get("source") or "")
                 guid = source.split("/")[-1]
@@ -1009,9 +1098,22 @@ class MilestoneCollector(Collector):
                     if when and (row.get("states_at") is None or when > row["states_at"]):
                         row["states_at"] = when
                 elif source.startswith("cameras/"):
-                    verdict = ESS_COMMUNICATION.get(name)
-                    if verdict:
-                        cams[guid] = verdict
+                    if name in ESS_COMMUNICATION:
+                        cam_comm[guid] = (name, st.get("time"))
+                    elif name in FEED_OVERFLOW:
+                        overflow[guid] = (FEED_OVERFLOW[name], _ess_time(st.get("time")))
+                elif source.startswith("hardware/"):
+                    if name in HW_COMM_NAMES:
+                        hw_comm[guid.lower()] = newer_hw_state(
+                            hw_comm.get(guid.lower()), name, st.get("time"))
+            parents = camera_parents(self.engine) if hw_comm else {}
+            for guid, (name, when) in cam_comm.items():
+                hw = hw_comm.get(parents.get(guid.lower(), ""))
+                verdict = camera_verdict(name, when, hw[0] if hw else None,
+                                         hw[1] if hw else None)
+                if verdict:
+                    cams[guid] = verdict
+            self._ess_overflow = overflow
             return cams, servers
         except Exception as exc:                      # noqa: BLE001 — enrichment
             # `%s` on a bare TimeoutError renders as the empty string, and 212
@@ -1229,6 +1331,26 @@ class MilestoneCollector(Collector):
                     int(self.retire_missing_after_s))
         return written
 
+    def _write_overflow(self, registry: dict[str, dict], now: datetime) -> int:
+        """Replace ``camera_feed_overflow`` from the last good snapshot (spec 31 §6).
+
+        Only after a snapshot that succeeded — a failed one leaves the previous
+        rows aging by ``updated_at`` rather than claiming nothing overflows.
+        """
+        if self._ess_overflow is None:
+            return 0
+        lc = {k.lower(): v for k, v in registry.items()}
+        naive = now.replace(tzinfo=None)
+        rows = []
+        for guid, (inflow, when) in self._ess_overflow.items():
+            r = registry.get(guid) or lc.get(guid.lower())
+            if r is None or r.get("device_type") != "camera":
+                continue
+            rows.append({"device_id": int(r["id"]), "in_overflow": 1 if inflow else 0,
+                         "state_at": when.replace(tzinfo=None) if when else None,
+                         "updated_at": naive})
+        return db.replace_rows(self.engine, "camera_feed_overflow", ["device_id"], rows)
+
     async def run_once(self) -> int:
         registry = self._by_milestone_id()
         try:
@@ -1375,15 +1497,22 @@ class MilestoneCollector(Collector):
                                "milestone"))
             if ess_status is not None:
                 # A camera absent from the snapshot has no Communication state
-                # published, which is not the same as being down.
-                verdict = ess_status.get(str(cam.get("id")))
-                if verdict:
-                    cam_states.append((int(r["id"]), "source_status",
-                                       verdict[0], verdict[1], "milestone-ess"))
+                # published, which is not the same as being down — nor as being
+                # blind: the snapshot just answered. It reads `unknown`, so a
+                # verdict from before cannot linger. Without this, 113 cameras
+                # the Event Server publishes no state for kept the estate-wide
+                # `blind` written during the 2026-12-08 upgrade outage (46, each
+                # holding a source_blind alert) or a reading that lapsed to
+                # `stale` that afternoon (67) — two days after Milestone, all 22
+                # recorders and the other 2,442 cameras were answering normally.
+                verdict = ess_status.get(str(cam.get("id"))) or ("unknown", "unknown")
+                cam_states.append((int(r["id"]), "source_status",
+                                   verdict[0], verdict[1], "milestone-ess"))
         write_states(self.engine, cam_states)
         written += len(cam_states)
         written += self._sweep_stale(now)
         written += self._reconcile_missing(cameras, now, degraded)
+        written += self._write_overflow(registry, now)
 
         # Fail loud on the silent-empty trap: Milestone answered, but none of its
         # entities are linked to a registry device (nothing seeded

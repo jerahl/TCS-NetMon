@@ -221,6 +221,12 @@ REGISTRY: list[SettingDef] = [
        "gateway — raise it when 'timed out during opening handshake' is in the "
        "log and the Config API is answering normally. Costs latency on a dead "
        "socket, never a fabricated value.", min=5, max=120),
+    _d("milestone.ess_command_timeout", "int", 45, "ESS command timeout (s)",
+       "How long each Events/State command (startSession, addSubscription, "
+       "getState) may take to answer. The Event Server normally answers in ~3s "
+       "but has been measured at 20.9s, so the old fixed 20s counted slow "
+       "answers as failed snapshots. Costs latency on a hung server, never a "
+       "fabricated value.", min=10, max=180),
     _d("milestone.ess_narrow", "bool", True, "Narrow the Events/State subscription",
        "Subscribe only to the event types NetMon reads (camera and recorder "
        "Communication, recorder CPU, retention and service state) instead of "

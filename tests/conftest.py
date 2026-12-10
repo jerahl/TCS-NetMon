@@ -763,6 +763,14 @@ CREATE TABLE ddi_mac_checks (
 """
 
 
+CAMERA_FEED_OVERFLOW_DDL_SQLITE = """
+CREATE TABLE camera_feed_overflow (
+    device_id INTEGER PRIMARY KEY, in_overflow INTEGER NOT NULL,
+    state_at TIMESTAMP, updated_at TIMESTAMP
+)
+"""
+
+
 MILESTONE_ALARMS_DDL_SQLITE = """
 CREATE TABLE milestone_alarms (
     id TEXT PRIMARY KEY, local_id INTEGER, name TEXT, message TEXT,
@@ -809,6 +817,7 @@ def create_core_tables(engine) -> None:
             RECORDING_SERVERS_DDL_SQLITE,
             SERVER_HARDWARE_DDL_SQLITE,
             MILESTONE_ALARMS_DDL_SQLITE,
+            CAMERA_FEED_OVERFLOW_DDL_SQLITE,
             CAMERAS_DDL_SQLITE,
             CAMERA_GROUPS_DDL_SQLITE,
             CAMERA_GROUP_MEMBERS_DDL_SQLITE,

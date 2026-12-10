@@ -45,6 +45,11 @@ DOWN_CONFIRMED = "down_confirmed"
 DOWN_SOURCE_ONLY = "down_source_only"
 #: The network cannot reach it; the source platform is content.
 DOWN_NETWORK_ONLY = "down_network_only"
+#: Spec 31: the camera's device is talking to its recorder, but the recorder
+#: failed the camera (on this estate, "writing to database failed"). A recorder
+#: problem, not a camera outage — kept apart so neither alerts nor camera
+#: automation treat it as a down camera.
+RECORDER_FAULT = "recorder_fault"
 #: Every probe that has an opinion says up.
 UP = "up"
 #: Not enough evidence. Never rendered or alerted as healthy (§4.5).
@@ -54,6 +59,7 @@ SEVERITY = {
     DOWN_CONFIRMED: "crit",
     DOWN_SOURCE_ONLY: "warn",
     DOWN_NETWORK_ONLY: "warn",
+    RECORDER_FAULT: "warn",
     UP: "ok",
     UNKNOWN: "unknown",
 }
@@ -74,6 +80,11 @@ def classify(source_status: str | None, ping: str | None) -> str:
     """
     src = (source_status or "").strip().lower() or None
     net = (ping or "").strip().lower() or None
+
+    # The source has positively said the device is fine and its recorder is
+    # not — whatever ICMP says (most camera models never answer it).
+    if src == RECORDER_FAULT:
+        return RECORDER_FAULT
 
     src_down = src in _SOURCE_DOWN
     src_up = src in _SOURCE_UP

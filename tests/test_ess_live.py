@@ -21,12 +21,14 @@ COMM_STARTED = "type-comm-started"
 COMM_ERROR = "type-comm-error"
 MOTION_START = "type-motion-start"
 RECORDING_STARTED = "type-recording-started"
+HW_STARTED = "type-hw-started"
 
 NAMES = {
     COMM_STARTED: "CommunicationStarted",
     COMM_ERROR: "CommunicationError",
     MOTION_START: "MotionStart",
     RECORDING_STARTED: "RecordingStarted",
+    HW_STARTED: "CommunicationStartedHardware",
 }
 
 
@@ -204,12 +206,12 @@ def test_recording_server_events_are_left_to_the_cycle(tmp_path):
     """The 120s cycle owns `recording_servers` with a replace-on-refresh upsert.
 
     A second writer there would fight it, so this task subscribes to cameras
-    only and ignores anything that is not one.
+    (and, since spec 31, their devices) and ignores recording servers.
     """
     url = f"sqlite:///{tmp_path/'e6.db'}"
     _seed(url)
     live = _live(url)
-    assert live.ess.resource_types == ("cameras",)
+    assert live.ess.resource_types == ("cameras", "hardware")
 
     asyncio.run(live.handle_frame(
         _frame(_event("guid-rs", COMM_ERROR, kind="recordingServers"))))
@@ -331,7 +333,10 @@ def test_live_subscription_asks_only_for_camera_communication(tmp_path):
     live = _live(url)
     f = asyncio.run(live.ess.filters())
     assert f == [{"modifier": "include", "resourceTypes": ["cameras"], "sourceIds": ["*"],
-                  "eventTypes": sorted([COMM_STARTED, COMM_ERROR])}]
+                  "eventTypes": sorted([COMM_STARTED, COMM_ERROR])},
+                 # Spec 31: device Communication states, for recorder faults.
+                 {"modifier": "include", "resourceTypes": ["hardware"], "sourceIds": ["*"],
+                  "eventTypes": [HW_STARTED]}]
 
 
 def test_live_subscription_can_be_widened_back(tmp_path):
