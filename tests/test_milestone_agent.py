@@ -379,3 +379,17 @@ def test_agent_compare_endpoint(tmp_path):
     assert out["summary"]["verdicts"]["agree"] == 1 and out["health"]["status"] == "ok"
     with pytest.raises(HTTPException):
         agent_compare(verdict="bogus", limit=10, engine=e, _user=None)
+
+
+def test_device_change_without_to_state_waits_for_the_next_state_poll(tmp_path):
+    # Agent builds before 2026-12-11 sent only raw flags in from/to.
+    e, agent = _engine(tmp_path), FakeAgent()
+    core = _core(e, agent)
+    asyncio.run(core.sync_state())
+    agent.add("device_change", {"device_kind": "camera", "device_id": CAM_A,
+                                "from": {"error_no_connection": False},
+                                "to": {"error_no_connection": True}})
+    asyncio.run(core.pull_records())
+    assert db.fetch_one(e, "SELECT state FROM agent_camera_state WHERE camera_id = :c",
+                        {"c": CAM_A})["state"] == "ok"
+    assert _count(e) == 1                                # still stored raw

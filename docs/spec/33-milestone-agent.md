@@ -40,7 +40,7 @@ The Milestone collector learns camera health from the API Gateway's Events & Sta
 * `recording=false` never moves a device out of `ok`, because recording follows motion.
 
 **Record kinds:**
-* `device_change` (with `data.device_kind`)
+* `device_change` (with `data.device_kind`; `from.state`/`to.state` from status alone, precedence disabled > no_connection > recording_error > not_licensed > error > stopped > ok, never not_reported or unknown. Builds before 2026-12-11 lack them, and NetMon then waits for the next state poll)
 * `snapshot`, `event_tally` (every 2 min)
 * `event_server_connection`
 * `recorder_status`, `storage_status`, `status_summary` (every 5 min)
