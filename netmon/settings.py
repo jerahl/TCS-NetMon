@@ -240,6 +240,11 @@ REGISTRY: list[SettingDef] = [
        "long is shown as 'stale' instead — not up, not down — and stops driving "
        "alerts and automation. 0 disables.", min=0),
 
+    _d("milestone.register_new", "bool", True, "Register new Milestone cameras",
+       "Add cameras and recorders Milestone lists but NetMon has never seen, "
+       "placed at their recorder's site (spec 34).", restart=True),
+    _d("milestone.register_max", "int", 200, "New devices per cycle (max)", min=0,
+       restart=True),
     _d("milestone.alarms_enabled", "bool", True, "Read open Milestone alarms",
        "Each cycle, GET the Alarm Manager's alarms that are not Closed (spec 28). "
        "Read-only: acknowledging and closing stay in the Smart Client. Off keeps "

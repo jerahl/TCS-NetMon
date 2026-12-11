@@ -334,6 +334,10 @@ The Events & State subscription also reads device ("hardware") Communication sta
 
 The cycle's snapshot also reads camera `FeedOverflowBegin`/`FeedOverflowStopped` into `camera_feed_overflow` (migration 048, replaced only after a good snapshot), shown per recorder on the Servers tab. `ess_live` does not subscribe to overflow.
 
+### New cameras register themselves (spec 34)
+
+`[milestone] register_new` (default on): a camera or recorder in Milestone's lists whose GUID matches no `devices` row in any state is inserted at the start of the cycle, so it is monitored from the cycle that found it. It is placed at the site its recorder's cameras share (>= 95% of >= 5), else the recorder's own site, else `Unassigned`. At most `register_max` (200) a cycle. Disabled, retired and missing rows are never re-created (spec 30 owns those). `milestone.overview.registration` reports the last cycle.
+
 ## Camera operations (`netmon/cameras/`) — the one write to hardware
 
 Not a collector: `[camera_ops]`, spec 20 S8 / gate D11, **default off with

@@ -733,8 +733,15 @@ class MilestoneCollector(Collector):
                  views_interval_s: float = 900.0, ess_stale_after_s: float = 1800.0,
                  ess_narrow: bool = True, alarms_enabled: bool = True,
                  alarms_max_pages: int = 10,
-                 retire_missing_after_s: float = 86400.0) -> None:
+                 retire_missing_after_s: float = 86400.0,
+                 register_new: bool = False, register_max: int = 200) -> None:
         super().__init__(engine)
+        #: Spec 34: add cameras/recorders Milestone lists but the registry lacks.
+        #: Off in the constructor (tests, standalone use); `from_config` turns it
+        #: on from `[milestone] register_new`, default true.
+        self.register_new = bool(register_new)
+        self.register_max = max(0, int(register_max))
+        self._registered_stats: dict[str, Any] = {}
         #: Spec 30 §2: 0 marks missing cameras `removed` but never retires them.
         self.retire_missing_after_s = max(0.0, float(retire_missing_after_s))
         #: Snapshot outcomes over the last hour, for the overview (spec 30 §1).
@@ -838,7 +845,118 @@ class MilestoneCollector(Collector):
                    alarms_max_pages=int(s.get("alarms_max_pages") or 10),
                    retire_missing_after_s=float(s.get("retire_missing_after_s", 86400) or 0),
                    ess_narrow=str(s.get("ess_narrow", "true")).strip().lower()
-                   in ("1", "true", "yes", "on"))
+                   in ("1", "true", "yes", "on"),
+                   register_new=str(s.get("register_new", "true")).strip().lower()
+                   in ("1", "true", "yes", "on"),
+                   register_max=int(s.get("register_max", 200) or 0))
+
+    def _register_new(self, servers: list[dict], cameras: list[dict]) -> int:
+        """Add registry devices for Milestone cameras/recorders it has never seen
+        (spec 34). Returns how many were added.
+
+        The registry used to come only from ``netmon-seed``, so a camera added in
+        Milestone after the last seed was never monitored at all: 13 working
+        cameras on 2026-12-11. Rules:
+
+        * **Never seen** means no ``devices`` row with that GUID in any state —
+          disabled, retired or missing rows belong to spec 30 and an operator,
+          and are never re-created or touched here.
+        * Inserted with ``site`` NULL; :meth:`_site_new_devices` places it in the
+          same cycle once its recorder link is known.
+        * ``devices.name`` is unique, so a taken name gets the GUID's first block.
+        * At most ``register_max`` a cycle. A larger batch is a reason to look,
+          not to write: the rest wait, and the count is logged and reported.
+        """
+        rows = db.fetch_all(self.engine, "SELECT name, milestone_hardware_id AS g FROM devices")
+        known = {str(r["g"]).lower() for r in rows if r["g"]}
+        names = {str(r["name"]).lower() for r in rows}
+        todo: list[tuple[str, str, str, str | None]] = []
+        for srv in servers or []:
+            sid = str(srv.get("id") or "").strip()
+            if sid and sid.lower() not in known:
+                name = str(_first(srv, "name", "displayName", "hostName") or f"ms-rs-{sid}")
+                todo.append(("recording_server", sid, name,
+                             _first(srv, "hostName", "hostname") or None))
+        for cam in cameras or []:
+            cid = str(cam.get("id") or "").strip()
+            if cid and cid.lower() not in known:
+                name = str(_first(cam, "name", "displayName", "shortName") or f"ms-cam-{cid}")
+                todo.append(("camera", cid, name, None))   # address: _sync_camera_addresses
+        self._registered_stats = {"pending": len(todo), "registered": 0,
+                                  "capped": len(todo) > self.register_max}
+        if not todo:
+            return 0
+        if len(todo) > self.register_max:
+            log.warning("milestone: %d unregistered devices, above register_max=%d; "
+                        "registering %d this cycle", len(todo), self.register_max,
+                        self.register_max)
+            todo = todo[:self.register_max]
+        added = 0
+        for dtype, guid, name, ip in todo:
+            if name.lower() in names:
+                name = f"{name} [{guid[:8]}]"
+            if name.lower() in names:
+                continue
+            db.execute(self.engine,
+                       "INSERT INTO devices (name, site, device_type, mgmt_ip, snmp_capable, "
+                       "enabled, milestone_hardware_id) "
+                       "VALUES (:n, NULL, :t, :ip, 0, 1, :g)",
+                       {"n": name, "t": dtype, "ip": ip, "g": guid})
+            names.add(name.lower())
+            added += 1
+            log.info("milestone: registered new %s %r (%s)", dtype, name, guid)
+        self._registered_stats["registered"] = added
+        return added
+
+    def _site_new_devices(self) -> int:
+        """Place devices :meth:`_register_new` added (``site`` NULL).
+
+        A camera takes the site its recorder's other cameras share: on this
+        estate 20 of 22 recorders are 100% one site and the other two 99%. It
+        must hold for >= 95% of >= 5 sited cameras, else the recorder's own site,
+        else ``Unassigned`` — never a guess (siteresolve's rule). A camera whose
+        recorder link is not known yet (hardware endpoint degraded) stays NULL
+        and is retried next cycle.
+        """
+        pending = db.fetch_all(
+            self.engine,
+            "SELECT d.id, d.device_type, c.recording_server_device_id AS rs, r.site AS rs_site "
+            "FROM devices d LEFT JOIN cameras c ON c.device_id = d.id "
+            "LEFT JOIN devices r ON r.id = c.recording_server_device_id "
+            "WHERE d.site IS NULL AND d.milestone_hardware_id IS NOT NULL "
+            "AND d.device_type IN ('camera', 'recording_server')")
+        if not pending:
+            return 0
+        by_rs: dict[int, dict[str, int]] = {}
+        for r in db.fetch_all(
+                self.engine,
+                "SELECT c.recording_server_device_id AS rs, d.site, COUNT(*) AS n "
+                "FROM cameras c JOIN devices d ON d.id = c.device_id "
+                "WHERE d.site IS NOT NULL AND d.site <> 'Unassigned' AND d.retired_at IS NULL "
+                "AND c.recording_server_device_id IS NOT NULL "
+                "GROUP BY c.recording_server_device_id, d.site"):
+            by_rs.setdefault(int(r["rs"]), {})[r["site"]] = int(r["n"])
+        placed = 0
+        for p in pending:
+            site = None
+            if p["device_type"] == "recording_server":
+                site = "Unassigned"
+            elif p["rs"] is not None:
+                counts = by_rs.get(int(p["rs"]), {})
+                total = sum(counts.values())
+                top = max(counts.items(), key=lambda kv: kv[1]) if counts else None
+                if top and total >= 5 and top[1] / total >= 0.95:
+                    site = top[0]
+                elif p["rs_site"] and p["rs_site"] != "Unassigned":
+                    site = p["rs_site"]
+                else:
+                    site = "Unassigned"
+            if site is not None:
+                db.execute(self.engine, "UPDATE devices SET site = :s WHERE id = :i AND site IS NULL",
+                           {"s": site, "i": int(p["id"])})
+                placed += 1
+                log.info("milestone: new device %s placed at site %r", p["id"], site)
+        return placed
 
     def _by_milestone_id(self) -> dict[str, dict]:
         rows = db.fetch_all(
@@ -1412,6 +1530,10 @@ class MilestoneCollector(Collector):
         self._consecutive_failures = 0
         now = datetime.now(timezone.utc)
         written = 0
+        # Spec 34: cameras Milestone added since the last seed. Before any state
+        # write, so a new camera is covered from its first cycle.
+        if self.register_new and self._register_new(servers, cameras):
+            registry = self._by_milestone_id()
         # Declared here because the ESS status fetch below can degrade, and it
         # runs before the Config-API enrichment block that used to own this.
         degraded: list[str] = []
@@ -1598,6 +1720,8 @@ class MilestoneCollector(Collector):
         cam_rows = build_cameras(cameras, registry, hw_by_id, rs_devid, now, identity)
         written += db.replace_rows(self.engine, "recording_servers", ["device_id"], rs_rows)
         written += db.replace_rows(self.engine, "cameras", ["device_id"], cam_rows)
+        if self.register_new:
+            self._site_new_devices()
         written += self._write_fresh_firmware(cam_rows, identity)
         written += self._sync_camera_addresses(cam_rows)
 
@@ -1644,6 +1768,8 @@ class MilestoneCollector(Collector):
             "discovered_cameras": len(cameras),
             "linked_servers": linked_servers,
             "linked_cameras": linked_cameras,
+            # Spec 34: cameras/recorders added to the registry this cycle.
+            "registration": self._registered_stats if self.register_new else None,
             "storage_used_gb": round(sum(r["storage_used_gb"] or 0 for r in rs_rows), 1),
             "storage_total_gb": round(sum(r["storage_total_gb"] or 0 for r in rs_rows), 1),
             # The camera tree. `group_memberships` counts registry-linked
