@@ -81,6 +81,16 @@ export function Nav({ active, collapsed = false, onToggle }) {
               if (live) setCounts((prev) => ({ ...(prev || c), issues: rows.length || undefined }));
             })
             .catch(() => { /* no badge */ });
+          // Open-alert count for Problems (spec 32 §4). Raw alerts, not
+          // correlated problems: the nav promises "this many things are
+          // firing", and the page itself shows how they group.
+          getJSON("/api/alerts")
+            .then((rows) => {
+              if (!live) return;
+              const crit = rows.filter((a) => a.severity === "crit").length;
+              setCounts((prev) => ({ ...(prev || c), alerts: rows.length, alertsCrit: crit }));
+            })
+            .catch(() => { /* no badge */ });
           // The changes badge counts only what is applied and unverified —
           // the outstanding work, not the total ever recorded.
           getJSON("/api/changes/outstanding")
@@ -99,11 +109,12 @@ export function Nav({ active, collapsed = false, onToggle }) {
     return () => { live = false; clearInterval(id); };
   }, []);
 
-  const item = (key, href, icon, label, count) => (
+  const item = (key, href, icon, label, count, countTone) => (
     <a className={"nav-item" + (active === key ? " active" : "")} href={href} title={label}>
       <Icon name={icon} />
       <span className="nav-label-text">{label}</span>
-      {count !== undefined && count !== null && <span className="nav-count">{count}</span>}
+      {count !== undefined && count !== null &&
+        <span className={"nav-count" + (countTone ? " " + countTone : "")}>{count}</span>}
     </a>
   );
 
@@ -137,40 +148,42 @@ export function Nav({ active, collapsed = false, onToggle }) {
         <span className="nav-kbd">⌘K</span>
       </button>
 
+      {/* spec 32 §4: operational areas first, Problems second. Routes are
+          unchanged — only labels and order — so bookmarks keep working. */}
       <div className="nav-section">
-        <div className="nav-label">Monitoring</div>
-        {item("global", NAV.global, "map", "Global")}
-        {item("xiq", NAV.xiq, "ap", "XIQ · Status", counts?.aps)}
-        {item("wireless", NAV.wireless, "wifi", "Wireless APs")}
-        {item("switches", NAV.switches, "ethernet", "Switches", counts?.switches)}
-        {item("surveillance", NAV.surveillance, "camera", "Surveillance")}
-        {item("cameras", NAV.cameras, "camera", "Cameras", counts?.cameras)}
-        {item("voip", NAV.voip, "phone", "VoIP · 3CX")}
-      </div>
-
-      <div className="nav-section">
-        <div className="nav-label">Access & events</div>
-        {item("nac", NAV.nac, "shield", "NAC")}
+        <div className="nav-label">Operations</div>
+        {item("global", NAV.global, "overview", "Overview")}
+        {item("problems", NAV.problems, "alert", "Problems", counts?.alerts,
+              counts?.alertsCrit ? "err" : counts?.alerts ? "warn" : null)}
+        {item("map", NAV.map, "map", "Sites")}
         {item("events", NAV.events, "events", "Events")}
-        {item("changes", NAV.changes, "gear", "Changes", counts?.changes)}
-        {item("map", NAV.map, "map", "Site Map")}
+        {item("changes", NAV.changes, "changes", "Changes", counts?.changes)}
       </div>
 
-      {/* Helpdesk (spec 25): Frontline tickets beside NetMon's own Problems
-          and Issues. Problems and Issues keep their routes; only their place
-          in the nav moved. Changes stays above — it is linkable from tickets
-          but is not a help desk concept. */}
       <div className="nav-section">
-        <div className="nav-label">Helpdesk</div>
-        {item("helpdesk", NAV.helpdesk, "chart", "Dashboard")}
-        {item("tickets", NAV.tickets, "events", "Tickets")}
-        {item("problems", NAV.problems, "alert", "Problems")}
-        {item("issues", NAV.issues, "events", "Issues", counts?.issues)}
+        <div className="nav-label">Infrastructure</div>
+        {item("wireless", NAV.wireless, "wifi", "Wireless APs")}
+        {item("xiq", NAV.xiq, "chart", "Wireless Analytics", counts?.aps)}
+        {item("switches", NAV.switches, "ethernet", "Switches", counts?.switches)}
+        {item("surveillance", NAV.surveillance, "cctv", "Surveillance")}
+        {item("cameras", NAV.cameras, "camera", "Cameras", counts?.cameras)}
+        {item("voip", NAV.voip, "phone", "VoIP")}
+      </div>
+
+      <div className="nav-section">
+        <div className="nav-label">Access & service desk</div>
+        {item("nac", NAV.nac, "shield", "NAC")}
+        {item("helpdesk", NAV.helpdesk, "headset", "Helpdesk")}
+        {item("tickets", NAV.tickets, "ticket", "Tickets")}
+        {item("issues", NAV.issues, "issue", "Issues", counts?.issues)}
       </div>
 
       <div className="nav-section">
         <div className="nav-label">System</div>
-        {item("netmon-status", NAV.netmonStatus, "events", "NetMon Status")}
+        {item("netmon-status", NAV.netmonStatus, "pulse", "NetMon Status")}
+        {role === "admin" && item("automation", NAV.automation, "automation", "Automation")}
+        {role === "admin" && item("registry", NAV.registry, "registry", "Registry")}
+        {role === "admin" && item("settings", NAV.settings, "gear", "Settings")}
         {ZBX_LINKS.map((l) =>
           meta?.zabbix_url ? (
             <a key={l.key} className="nav-item nav-item-ext"
@@ -191,27 +204,7 @@ export function Nav({ active, collapsed = false, onToggle }) {
         )}
       </div>
 
-      {role === "admin" && (
-        <div className="nav-section">
-          <div className="nav-label">Administration</div>
-          {item("automation", NAV.automation, "gear", "Automation")}
-          {item("registry", NAV.registry, "ethernet", "Registry")}
-          {item("settings", NAV.settings, "gear", "Settings")}
-        </div>
-      )}
-
-      {health && health.length > 0 && (
-        <div className="nav-section">
-          <div className="nav-label">Sources</div>
-          {health.map((h) => (
-            <div className={"src-pill src-" + h.status} key={h.name}
-                 title={pillTitle(h)}>
-              <span className="src-pill-dot" style={{ background: HEALTH_COLOR[h.status] || HEALTH_COLOR.unknown }} />
-              <span className="nav-label-text src-pill-name">{h.name}</span>
-            </div>
-          ))}
-        </div>
-      )}
+      {health && health.length > 0 && <IntegrationHealth health={health} />}
 
       <div className="nav-foot">
         {meta ? `v${meta.version}` : "v…"} · {counts ? counts.total + " devices" : "…"}
@@ -220,7 +213,41 @@ export function Nav({ active, collapsed = false, onToggle }) {
   );
 }
 
-const HEALTH_COLOR = { ok: "#1fb75a", error: "#e5484d", unknown: "#8a8f98" };
+// spec 32 §4: one compact widget instead of a pill per source. Anything not
+// "ok" — including "unknown" — needs attention; a source nobody has heard from
+// is not healthy (CLAUDE.md §4.5). Full detail lives on NetMon Status.
+function IntegrationHealth({ health }) {
+  const bad = health.filter((h) => h.status !== "ok");
+  const worst = bad.some((h) => h.status === "error") ? "error" : bad.length ? "unknown" : "ok";
+  return (
+    <a className={"nav-health nav-health-" + worst} href={NAV.netmonStatus}
+       title={health.map(pillTitle).join("\n")}>
+      <div className="nav-health-h">
+        <span className="src-pill-dot" style={{ background: HEALTH_COLOR[worst] }} />
+        <span className="nav-label-text">
+          <span className="nav-health-k">Integration health</span>
+          <span className="nav-health-v">
+            {bad.length ? `${bad.length} of ${health.length} need attention` : `All ${health.length} healthy`}
+          </span>
+        </span>
+      </div>
+      {bad.length > 0 && (
+        <ul className="nav-health-list nav-label-text">
+          {bad.slice(0, 4).map((h) => (
+            <li key={h.name}>
+              <span className="src-pill-dot" style={{ background: HEALTH_COLOR[h.status] || HEALTH_COLOR.unknown }} />
+              <span className="nav-health-name">{h.name}</span>
+              <span className="nav-health-st">{h.status === "error" ? "Error" : "Unknown"}</span>
+            </li>
+          ))}
+          {bad.length > 4 && <li className="dim">+{bad.length - 4} more</li>}
+        </ul>
+      )}
+    </a>
+  );
+}
+
+const HEALTH_COLOR = { ok: "#34d399", error: "#f87171", unknown: "#8a8f98" };
 
 function pillTitle(h) {
   const parts = [`${h.name}: ${h.status}`];

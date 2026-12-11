@@ -75,11 +75,11 @@ function useRoute() {
 // Breadcrumb text per route — ZCD's topbar reads
 // "Tuscaloosa City Schools / Operations / <page>".
 const CRUMBS = {
-  global: "Global", switches: "Switches", xiq: "XIQ · Status",
-  wireless: "Wireless APs", surveillance: "Surveillance", voip: "VoIP · 3CX",
+  global: "Overview", switches: "Switches", xiq: "Wireless Analytics",
+  wireless: "Wireless APs", surveillance: "Surveillance", voip: "VoIP",
   nac: "NAC", events: "Events", problems: "Problems", issues: "Issues", changes: "Changes",
-  tickets: "Tickets", helpdesk: "Dashboard",
-  map: "Site Map",
+  tickets: "Tickets", helpdesk: "Helpdesk",
+  map: "Sites",
   "netmon-status": "NetMon Status", registry: "Registry", settings: "Settings",
   automation: "Automation",
   ap: "AP Detail",
@@ -87,16 +87,23 @@ const CRUMBS = {
   camera: "Camera Detail",
 };
 
-// Routes that live under the Helpdesk nav group (spec 25 §1).
-const HELPDESK_ROUTES = new Set(["helpdesk", "tickets", "problems", "issues"]);
+// Breadcrumb group per route — mirrors the sidebar sections (spec 32 §4).
+const GROUP = {
+  global: "Operations", problems: "Operations", map: "Operations", events: "Operations", changes: "Operations",
+  wireless: "Infrastructure", ap: "Infrastructure", xiq: "Infrastructure", switches: "Infrastructure",
+  surveillance: "Infrastructure", cameras: "Infrastructure", camera: "Infrastructure", voip: "Infrastructure",
+  nac: "Access & service desk", helpdesk: "Access & service desk", tickets: "Access & service desk",
+  issues: "Access & service desk",
+  "netmon-status": "System", automation: "System", registry: "System", settings: "System",
+};
 
 // ZCD's topbar (spec 14 §2 row 1): breadcrumb, search, refresh. Ported to
 // NetMon's own vocabulary — the search opens the existing ⌘K palette rather
 // than being a second search box, and there is no "back to Zabbix dashboard"
 // chevron because NetMon is not a Zabbix module.
 function Topbar({ route }) {
-  const label = CRUMBS[route.name] || "Global";
-  const group = HELPDESK_ROUTES.has(route.name) ? "Helpdesk" : "Operations";
+  const label = CRUMBS[route.name] || "Overview";
+  const group = GROUP[route.name] || "Operations";
   return (
     <div className="topbar">
       <div className="crumb">

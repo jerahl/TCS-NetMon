@@ -10,7 +10,7 @@ import { ageOf } from "../format.js";
 
 const REFRESH_MS = 30000;
 
-const HEALTH_COLOR = { ok: "#1fb75a", error: "#e5484d", unknown: "#8a8f98" };
+const HEALTH_COLOR = { ok: "#34d399", error: "#f87171", unknown: "#8a8f98" };
 
 function uptime(s) {
   if (s === null || s === undefined) return "—";

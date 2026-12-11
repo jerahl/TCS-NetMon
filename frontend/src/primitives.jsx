@@ -3,11 +3,15 @@
 
 import { sevLabel, sourceBadge } from "./severity.js";
 import { ageOf, ageSeconds } from "./format.js";
+import { ICONS, SvgIcon } from "./icons.jsx";
 
+// Aligned with the spec 32 §3 tokens (--ok/--warn/--err in styles.css) so an
+// inline severity colour and a stylesheet one are the same colour.
+// Previous: ok #1fb75a, warn #e8a415, crit #e5484d.
 export const SEV_COLOR = {
-  ok: "#1fb75a",
-  warn: "#e8a415",
-  crit: "#e5484d",
+  ok: "#34d399",
+  warn: "#fbbf24",
+  crit: "#f87171",
   unknown: "#8a8f98",
 };
 
@@ -15,9 +19,10 @@ export function sevColor(sev) {
   return SEV_COLOR[sev] || SEV_COLOR.unknown;
 }
 
-// Minimal monochrome glyph. Real icon fidelity is a later polish; the port's
-// goal is live data + structure, not pixel-perfect iconography.
-export function Icon({ name }) {
+// Line icon from icons.jsx (spec 32 §3); a name with no drawing keeps the
+// legacy square so nothing that asks for an icon renders blank.
+export function Icon({ name, size }) {
+  if (ICONS[name]) return <SvgIcon name={name} size={size} />;
   return <span className="ico" data-icon={name} aria-hidden="true" />;
 }
 
