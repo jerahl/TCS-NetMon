@@ -21,7 +21,10 @@ def _conf(tmp_path, url, *, allow_edit=True, xiq=False, milestone=False):
     if xiq:
         lines.append("[xiq]\nenabled = true\napi_token = tok\nbase_url = https://xiq.example\n")
     if milestone:
-        lines.append("[milestone]\nenabled = true\nhost = ms.example\nuser = svc\npass = pw\n")
+        # register_new off: these tests exercise the manual import route, and
+        # the collector the app starts would otherwise register first (spec 34).
+        lines.append("[milestone]\nenabled = true\nhost = ms.example\nuser = svc\npass = pw\n"
+                     "register_new = false\n")
     conf.write_text("\n".join(lines))
     return conf
 
