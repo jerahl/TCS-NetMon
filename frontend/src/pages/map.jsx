@@ -30,7 +30,7 @@ async function editReq(method, path, body) {
 // Small round drag-handle icons (divIcon = CSS only, no marker image assets).
 const handleIcon = (kind) => L.divIcon({ className: `edit-handle eh-${kind}`, iconSize: [14, 14] });
 
-const C = { up: "#1fb75a", degraded: "#e8a415", down: "#e5484d", hot: "#f07c1d", unknown: "#8a8f98" };
+const C = { up: "#34d399", degraded: "#fbbf24", down: "#f87171", hot: "#f07c1d", unknown: "#8a8f98" };
 const STATUS_LABEL = { up: "UP", degraded: "DEGRADED", down: "DOWN", unknown: "NO DATA" };
 const STATUS_ORDER = { down: 0, degraded: 1, unknown: 2, up: 3 };
 const TIER_RADIUS = { hub: 10, high: 8, middle: 7, elementary: 6.5, other: 6.5 };
@@ -647,7 +647,7 @@ export function MapPage() {
         </button>
         {canEdit && (
           <button type="button" className="btn"
-                  style={edit ? { borderColor: "#e8a415", color: "#e8a415" } : undefined}
+                  style={edit ? { borderColor: "#fbbf24", color: "#fbbf24" } : undefined}
                   onClick={() => (edit ? exitEdit() : setEdit(true))}>
             {edit ? "DONE EDITING" : "EDIT MAP"}
           </button>
@@ -720,7 +720,7 @@ export function MapPage() {
                 <div className="map-panel-name">Edit map</div>
                 <div className="dim">Drag a site to move it · click a fiber line to edit its path</div>
               </div>
-              <span className="map-panel-badge mono" style={{ background: "#e8a41526", color: "#e8a415" }}>EDITING</span>
+              <span className="map-panel-badge mono" style={{ background: "#fbbf2426", color: "#fbbf24" }}>EDITING</span>
             </div>
             <div className="map-panel-body">
               {editMsg && <div className={"msg" + (editMsg.ok ? "" : " error")}>{editMsg.text}</div>}
@@ -844,7 +844,7 @@ export function MapPage() {
 
                       <div className="edit-row" style={{ marginTop: 12 }}>
                         <button type="button" className="btn" onClick={() => removeLink(elink.id)}
-                                style={{ borderColor: "#e5484d", color: "#e5484d" }}>Delete link</button>
+                                style={{ borderColor: "#f87171", color: "#f87171" }}>Delete link</button>
                       </div>
                     </div>
                   );
@@ -853,7 +853,7 @@ export function MapPage() {
                   <div className="edit-linkbox">
                     <div className="edit-row">
                       <button type="button" className="btn"
-                              style={linkAdd ? { borderColor: "#e8a415", color: "#e8a415" } : undefined}
+                              style={linkAdd ? { borderColor: "#fbbf24", color: "#fbbf24" } : undefined}
                               onClick={() => { setLinkAdd((v) => !v); setPendingA(null); setEditMsg(linkAdd ? null : { ok: true, text: "Click the first site, then the second." }); }}>
                         {linkAdd ? "Cancel add-link" : "+ Add fiber link"}
                       </button>
