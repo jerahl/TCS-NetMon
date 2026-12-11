@@ -401,6 +401,31 @@ Ported from `reference/lib/RConfigClient.php`.
 
 Both are standalone-runnable (`python -m netmon.collectors.threecx|rconfig`).
 
+## Milestone agent (`milestone_agent.py`, `milestone_agent_client.py`) — side by side (spec 33)
+
+Pulls the NetMonMilestoneAgent API on the Milestone management host. **Side by
+side with the Milestone collector:** writes only its own tables, never
+`device_state`, cameras or alerts. Default off (`[milestone_agent] enabled`).
+
+- **Auth / TLS:** bearer token (a sealed `secret` setting), GET only, gzip. The
+  agent allow-lists NetMon's address. `ca_file` (PEM of the internal CA root)
+  builds an SSL context with hostname checking on; a bad path fails at start.
+- **Endpoints:** `/v1/records?after=&limit=` every 20 s (up to 20 pages a
+  cycle); `/v1/state` and `/v1/health` every 300 s and inline after a gap or new
+  epoch. ~0.5 MB gzipped per state read.
+- **Ack:** an explicit `after` deletes `<= after` on the agent, so `after` is
+  always the cursor committed in the same transaction as the records. Re-fetch
+  after a crash is harmless (`(epoch, seq)` key). Before the first acking
+  request the epoch is checked via `/v1/health`.
+- **Failure modes:** 401/403 → `AgentAuthError` (token or allow-list); 503 on
+  state → `AgentStarting`; any error → `collector_health` row
+  (`milestone_agent_records` / `milestone_agent_state`), previous rows stay with
+  their age. A gap or new epoch is logged and resyncs from state.
+- **Retention:** raw records 14 days maximum (owner-approved for the
+  side-by-side), pruned on every state cycle.
+- **Debug:** `python -m netmon.collectors.milestone_agent --once` peeks (acks
+  nothing); `--ack` does a real pull.
+
 ## iDRAC (`idrac.py`, `idrac_client.py`) — recorder hardware (spec 27)
 
 The one server-hardware collector, and deliberately narrow: the Dell iDRAC9 of

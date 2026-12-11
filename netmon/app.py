@@ -38,6 +38,8 @@ from netmon.history import HistorySampler
 from netmon.reachability import ReachabilityDeriver
 from netmon.collectors.ess_live import EssLive
 from netmon.collectors.milestone import MilestoneCollector, MilestoneError
+from netmon.collectors import milestone_agent
+from netmon.collectors.milestone_agent_client import AgentError
 from netmon.collectors.packetfence import PfCollector
 from netmon.collectors.pf_client import PfError
 from netmon.collectors.ddi_mac_check import DdiMacCheckCollector
@@ -171,6 +173,21 @@ def register_tasks(app: FastAPI, cfg: Config, engine) -> None:
                 log.info("Milestone live ESS enabled: flush %ss, watchdog %ss "
                          "(camera source_status deltas)",
                          ess_live.flush_s, ess_live.watchdog_s)
+
+    # Milestone agent on MIMON (spec 33) — side by side with the collector
+    # above, never instead of it. Default off. Writes only its own tables.
+    if cfg.source_enabled("milestone_agent"):
+        try:
+            ma_records, ma_state = milestone_agent.build(engine, cfg)
+        except AgentError as exc:
+            log.error("Milestone agent ingestion not started: %s", exc)
+        else:
+            supervisor.register(ma_records.name, ma_records.run_guarded,
+                                interval_s=ma_records.interval_s, timeout_s=ma_records.timeout_s)
+            supervisor.register(ma_state.name, ma_state.run_guarded,
+                                interval_s=ma_state.interval_s, timeout_s=ma_state.timeout_s)
+            log.info("Milestone agent ingestion enabled: records %ss, state %ss",
+                     ma_records.interval_s, ma_state.interval_s)
 
     if cfg.source_enabled("threecx"):
         try:

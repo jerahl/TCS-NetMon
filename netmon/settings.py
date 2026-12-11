@@ -42,6 +42,7 @@ SECTION_LABELS = {
     "xiq": "ExtremeCloud IQ",
     "packetfence": "PacketFence",
     "milestone": "Milestone XProtect",
+    "milestone_agent": "Milestone agent (MIMON)",
     "threecx": "3CX",
     "rconfig": "rConfig",
     "idrac": "Dell iDRAC (recorders)",
@@ -263,6 +264,31 @@ REGISTRY: list[SettingDef] = [
 
     # Recorder hardware (spec 27). Restart: the host list and client are built
     # once at startup, like every other collector.
+    # --- milestone_agent (spec 33): side by side with [milestone], default off ---
+    _d("milestone_agent.enabled", "bool", False, "Enable Milestone agent ingestion",
+       "Pulls the NetMonMilestoneAgent API. Side by side only: writes its own "
+       "tables, never camera state or alerts.", restart=True),
+    _d("milestone_agent.base_url", "str", "", "Agent URL",
+       "e.g. https://mimon.example:8471", restart=True),
+    _d("milestone_agent.token", "secret", "", "Agent bearer token",
+       "Write-only. Printed once by the agent's installer.", restart=True),
+    _d("milestone_agent.verify_ssl", "bool", True, "Verify TLS certificate",
+       "Ignored when a CA file is set (that always verifies).", restart=True),
+    _d("milestone_agent.ca_file", "str", "", "CA certificate file (PEM)",
+       "Path on the NetMon host to the internal CA root that signed the agent's "
+       "certificate. Hostname checking stays on.", restart=True),
+    _d("milestone_agent.records_interval_s", "int", 20, "Records pull interval (s)",
+       min=10, restart=True),
+    _d("milestone_agent.state_interval_s", "int", 300, "State pull interval (s)",
+       min=60, restart=True),
+    _d("milestone_agent.page_limit", "int", 1000, "Records per request", min=100, max=1000,
+       restart=True),
+    _d("milestone_agent.max_pages", "int", 20, "Pages per records cycle", min=1, restart=True),
+    _d("milestone_agent.timeout_s", "int", 30, "Request timeout (s)", min=5, restart=True),
+    _d("milestone_agent.raw_retention_days", "int", 14, "Raw record retention (days)",
+       "Owner-approved window for the side-by-side; 14 is the maximum.",
+       min=1, max=14, restart=True),
+
     _d("idrac.enabled", "bool", False, "Enable iDRAC collector (recorders only)", restart=True),
     _d("idrac.hosts", "str", "", "iDRAC addresses",
        "Comma or space separated. Each is matched to its recording server by the "
