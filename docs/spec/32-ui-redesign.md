@@ -51,7 +51,9 @@ severity colours match the stylesheet.
 
 Rules:
 - Red only ever means critical health. It is never used for an ordinary
-  action button.
+  action button. `.btn.primary` therefore changes from `--zbx` red to the
+  `--accent` blue on every page. `.btn-danger` stays red, because it marks
+  destructive operator actions such as a PoE cycle.
 - Sans-serif for navigation and prose. Monospace only for MAC, IP, port,
   identifiers and telemetry.
 
@@ -126,7 +128,8 @@ would hide independent failures, and that is worse than showing duplicates.
   Rows can be bulk-selected. With grouping on, sites collapse and expand the way
   the AP navigator does.
 - Right: a persistent detail panel with three tabs. **Overview** has the
-  diagnosis, related alert count, impact, root-cause status (always
+  diagnosis, related alert count, impact, a "same site" count (a hint, not a
+  correlation), root-cause status (always
   "Unverified" until Phase 3), recommended checks and linked help desk
   tickets. **Alerts** lists the members. **Timeline** shows recent
   `state_events` for the device.
@@ -163,7 +166,16 @@ monitoring, suppressed, resolved) needs a `problems` table and is Phase 3.
 | 5 | Cameras/Surveillance (Health · Camera wall · Recording infrastructure), NAC endpoint investigation, VoIP PBX/trunk dashboard |
 | 6 | Events/Changes timelines (relative + local times, before/after values, raw payloads), Helpdesk, NetMon Status as the full integration-health workspace, Settings categories |
 
-## 8. Next session
+## 8. Checklist
+
+- [x] Phase 1: tokens, `icons.jsx`, nav regroup, integration-health widget, breadcrumb groups
+- [x] Phase 1: `.btn.primary` red → accent blue
+- [x] Phase 2: `problems_model.js` correlation + saved filters + durations
+- [x] Phase 2: queue / detail workspace, site grouping, bulk ack/assign, raw view, deep links
+- [x] Phase 2: render-check fixtures (workspace render + model assertions)
+- [ ] Visual review on a real browser (none on the build VM; owner to check on a test deploy)
+
+## 9. Next session
 
 - Owner review of Phases 1–2 on a test deploy.
 - Decide: approve `lucide-react` or keep the hand-drawn set.

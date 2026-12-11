@@ -19,6 +19,7 @@ export * as wireless from "./src/pages/wireless.jsx";
 export * as tickets from "./src/pages/tickets.jsx";
 export * as helpdesk from "./src/helpdesk.jsx";
 export * as problems from "./src/pages/problems.jsx";
+export * as problemsModel from "./src/problems_model.js";
 export * as triage from "./src/pages/triage.jsx";
 export * as hdDash from "./src/pages/helpdesk_dash.jsx";
 export * as dhcpCheck from "./src/dhcp_check.jsx";
@@ -39,7 +40,7 @@ const require = createRequire(import.meta.url);
 const mod = { exports: {} };
 new Function("module", "exports", "require", res.outputFiles[0].text)(mod, mod.exports, require);
 const { surveillance: S, cameraDetail: D, cameras: C, cameraSnapshot: SNAP,
-        netmonStatus: NS, cameraOps: OPS, automation: AUTO, dhcpCheck: DHCP, wireless: W, tickets: TK, helpdesk: HDK, problems: PRB, primitives: P, React,
+        netmonStatus: NS, cameraOps: OPS, automation: AUTO, dhcpCheck: DHCP, wireless: W, tickets: TK, helpdesk: HDK, problems: PRB, problemsModel: PM, primitives: P, React,
         triage: TRI, hdDash: HDD, renderToString } = mod.exports;
 // Dashboard / board responses produced by netmon.helpdesk_stats itself
 // (scripts/helpdesk_fixtures.py), so the views are checked against real shapes.
@@ -102,6 +103,23 @@ const HD_ST = { enabled: true, can_read: true, can_read_detail: false, can_link:
 const LINK = (type, rec) => ({ id: 1, ticket_ref: "004822", record_type: type, record_id: 5,
   created_by: "devadmin", created_at: "2026-10-08 10:00:00", note: "same outage", record: rec });
 
+// spec 32 §5 fixtures: an AP down on every probe (3 alerts), a camera whose
+// recording platform lost it (1 alert), and an unrelated stale backup on the
+// same AP's upstream switch (2 alerts: one of them is a different class).
+const PRB_NOW = Date.parse("2026-12-10T15:00:00Z");
+const PRA = (id, device_id, device_name, device_type, rule_name, severity, opened_at, over = {}) =>
+  ({ id, device_id, device_name, device_type, site: "Central High", rule_name, severity, opened_at,
+     last_seen_at: "2026-12-10 14:59:00", closed_at: null, acked_by: null, acked_at: null, assigned_to: null, ...over });
+const PRB_ROWS = [
+  PRA(1, 10, "chs-ap-12", "ap", "device_source_down", "crit", "2026-12-10 11:48:00"),
+  PRA(2, 10, "chs-ap-12", "ap", "device_down", "crit", "2026-12-10 11:50:00"),
+  PRA(3, 10, "chs-ap-12", "ap", "unreachable_confirmed", "crit", "2026-12-10 11:53:00", { acked_by: "op1" }),
+  PRA(4, 20, "chs-cam-4", "camera", "source_unreachable", "warn", "2026-12-08 10:00:00", { assigned_to: "op1" }),
+  PRA(5, 30, "chs-idf-2", "switch", "config_backup_stale", "warn", "2026-12-10 14:30:00"),
+  PRA(6, 30, "chs-idf-2", "switch", "config_backup_stale", "warn", "2026-12-10 14:40:00", { device_id: 31, device_name: "chs-idf-3" }),
+];
+const PRB_ACTS = { ack: () => {}, assign: () => {}, assignTo: () => {}, suppress: () => {} };
+
 const cases = [
   ["Tickets · row", TK.TicketRow, { t: TK_FULL, active: true, href: "#/tickets/004822" }],
   ["Tickets · row, bare", TK.TicketRow, { t: TK_BARE, active: false, href: "#/tickets/1" }],
@@ -120,6 +138,19 @@ const cases = [
   ["Helpdesk · ticket picker", HDK.TicketPicker, { onPick: () => {}, onClose: () => {} }],
   ["Helpdesk · record picker", HDK.RecordPicker, { recordType: "change", ticket: "004822", onLinked: () => {}, onClose: () => {} }],
   ["Problems · page with drawer id", PRB.ProblemsPage, { id: "7" }],
+  // spec 32 §5: three connectivity alerts on one AP are ONE problem.
+  ["Problems · workspace correlates a device's connectivity alerts", PRB.ProblemsWorkspace,
+   { rows: PRB_ROWS, me: "op1", actions: PRB_ACTS, now: PRB_NOW },
+   (raw) => {
+     const html = raw.replace(/<!-- -->/g, "");
+     for (const w of ["Device unreachable", "Management source unavailable", "chs-ap-12",
+                      "6 alerts grouped into 4 problems", "3h 12m", "Problem queue", "Recommended checks"]) {
+       if (!html.includes(w)) throw new Error(`${w} missing`);
+     }
+   }],
+  ["Problems · workspace, nothing open", PRB.ProblemsWorkspace,
+   { rows: [], me: null, actions: PRB_ACTS, now: PRB_NOW },
+   (html) => { if (!html.includes("No open problems")) throw new Error("empty state missing"); }],
   ["Helpdesk · dashboard", HDD.DashboardView, { data: HDFX("dashboard") },
    (html) => {
      for (const w of ["Urgent flags", "Executive summary", "School-year trend", "Suggested actions",
@@ -1337,6 +1368,36 @@ try {
 } catch (e) {
   failed++;
   console.log(`  FAIL  graph round-trip\n        ${e.message}`);
+}
+
+// ── spec 32 §5.1: correlation rules, asserted on the model directly ───────
+try {
+  const ps = PM.correlate(PRB_ROWS, PRB_NOW);
+  if (ps.length !== 4) throw new Error(`expected 4 problems, got ${ps.length}`);
+  const ap = ps.find((p) => p.device_id === 10);
+  if (ap.alerts.length !== 3) throw new Error("AP problem should carry all 3 alerts");
+  if (ap.title !== "Device unreachable") throw new Error(`AP title ${ap.title}`);
+  if (ap.primaryId !== 3) throw new Error("confirmed tier should lead the members");
+  if (ap.acked) throw new Error("a problem is acked only when every member is");
+  if (ap.state !== "New") throw new Error(`AP state ${ap.state}`);
+  if (PM.fmtDuration(ap.ageS) !== "3h 12m") throw new Error(`AP duration ${PM.fmtDuration(ap.ageS)}`);
+  const cam = ps.find((p) => p.device_id === 20);
+  if (cam.title !== "Management source unavailable") throw new Error(`cam title ${cam.title}`);
+  if (!cam.persistent) throw new Error("a 2-day problem is long-running");
+  if (cam.state !== "Assigned") throw new Error(`cam state ${cam.state}`);
+  if (ps[0].severity !== "crit") throw new Error("critical problems sort first");
+  // Different devices never merge, even with the same rule.
+  if (ps.filter((p) => p.cls === "rule:config_backup_stale").length !== 2) throw new Error("devices merged");
+  // Network-only evidence must not claim a confirmed outage.
+  const net = PM.correlate([PRA(9, 40, "x", "camera", "device_down", "crit", "2026-12-10 14:00:00")], PRB_NOW);
+  if (net[0].title !== "No network response") throw new Error(`net-only title ${net[0].title}`);
+  const mine = PM.SAVED_FILTERS.find((f) => f.id === "mine");
+  if (ps.filter((p) => mine.test(p, "op1")).length !== 1) throw new Error("Mine filter");
+  if (PM.deviceWorkspaceHref(cam) !== "#/camera/20") throw new Error("camera link");
+  console.log("  ok    problems model · correlation, titles, ack roll-up, durations, filters");
+} catch (e) {
+  failed++;
+  console.log(`  FAIL  problems model\n        ${e.message}`);
 }
 
 process.exit(failed ? 1 : 0);
