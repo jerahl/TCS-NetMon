@@ -1077,3 +1077,42 @@ def hardware(engine: Engine = Depends(get_engine), _user=Depends(require_role(Ro
             "overview": (snap or {}).get("payload"),
             "overview_ok": (snap or {}).get("ok"),
             "overview_at": (snap or {}).get("updated_at")}
+
+
+_AGENT_VERDICTS = ("agree", "disagree", "only_netmon", "only_agent", "not_comparable")
+
+
+@router.get("/agent-compare")
+def agent_compare(verdict: str | None = None, limit: int = 500,
+                  engine: Engine = Depends(get_engine),
+                  _user=Depends(require_role(Role.viewer))) -> dict:
+    """Side by side (spec 33): the Milestone collector's camera verdict next to
+    the Milestone agent's, one row per camera, filtered by ``verdict``.
+
+    ``summary`` is the last compare run's counts; ``health`` is the agent's own
+    /v1/health as last read. Both carry their age (§4.5) — a stalled agent
+    shows as old, never as agreement."""
+    if verdict is not None and verdict not in _AGENT_VERDICTS:
+        raise HTTPException(status_code=400, detail=f"verdict must be one of {_AGENT_VERDICTS}")
+    limit = max(1, min(int(limit), 5000))
+    where, params = "", {"lim": limit}
+    if verdict:
+        where, params["v"] = "WHERE c.verdict = :v", verdict
+    rows = [dict(r) for r in db.fetch_all(
+        engine,
+        "SELECT c.camera_id, c.device_id, d.name AS camera_name, d.site, c.netmon_status, "
+        "c.netmon_severity, c.ping, c.agent_state, a.es_state, a.address AS agent_address, "
+        "a.recorder_id, c.verdict, c.reason, c.updated_at "
+        "FROM milestone_agent_compare c "
+        "LEFT JOIN devices d ON d.id = c.device_id "
+        "LEFT JOIN agent_camera_state a ON a.camera_id = c.camera_id "
+        f"{where} ORDER BY c.verdict, d.name LIMIT :lim", params)]
+    summary = read_snapshot(engine, "milestone_agent.compare") or {}
+    health = read_snapshot(engine, "milestone_agent.health") or {}
+    cursor = db.fetch_one(engine, "SELECT epoch, last_seq, state_seq, resync_pending, gap_from, "
+                                  "gap_to, gap_count, gap_at, updated_at "
+                                  "FROM milestone_agent_cursor WHERE id = 1")
+    return {"rows": rows, "summary": summary.get("payload"),
+            "summary_at": summary.get("updated_at"), "health": health.get("payload"),
+            "health_ok": health.get("ok"), "health_at": health.get("updated_at"),
+            "cursor": cursor}

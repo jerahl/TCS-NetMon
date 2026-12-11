@@ -115,7 +115,7 @@ netmon/
 
 **Recorder hardware (spec 27, migration `044`, built 2026-11-30).** `server_hardware` (one row per recording server matched to its iDRAC by reported HostName; descriptive facts + `detail` JSON) and the `hardware` dimension (fifth ENUM member after `reachability` — device_state, state_events, alert_rules, `schemas.Dimension`). The SEL is shown, never alerted on.
 
-**Bounded history (D3 approved; built Phase 10.6):** one `state_samples` ring-buffer table (migration `019`; `(series, ts) → value`), hard 24h retention, auto-pruned by the `netmon.history` sampler — nothing else stores series.
+**Bounded history (D3 approved; built Phase 10.6):** one `state_samples` ring-buffer table (migration `019`; `(series, ts) → value`), hard 24h retention, auto-pruned by the `netmon.history` sampler — nothing else stores series. **One bounded exception (owner, 2026-12-11, spec 33):** `milestone_agent_records` keeps the Milestone agent's raw outbox records for at most 14 days (capped in code) for the side-by-side with the camera poller; it is not a metric series and is pruned every state cycle.
 
 **Design invariants:** `device_state` answers "what is true now"; `state_events` answers "what changed when"; inventory tables are descriptive facts; dashboards read only NetMon's DB — **zero source-platform calls at page render**. A source being unreachable is itself a state (`source_status = blind`), and blind must never render as healthy.
 

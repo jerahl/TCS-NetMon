@@ -782,6 +782,46 @@ CREATE TABLE milestone_alarms (
 """
 
 
+# Spec 33 (migration 049): Milestone agent side-by-side tables.
+MILESTONE_AGENT_DDL_SQLITE = (
+    """CREATE TABLE milestone_agent_cursor (
+        id INTEGER PRIMARY KEY, epoch TEXT, last_seq INTEGER NOT NULL DEFAULT 0,
+        state_seq INTEGER NOT NULL DEFAULT 0, resync_pending INTEGER NOT NULL DEFAULT 1,
+        gap_from INTEGER, gap_to INTEGER, gap_count INTEGER, gap_at TIMESTAMP,
+        updated_at TIMESTAMP)""",
+    """CREATE TABLE milestone_agent_records (
+        epoch TEXT NOT NULL, seq INTEGER NOT NULL, ts TIMESTAMP, kind TEXT NOT NULL,
+        data TEXT, received_at TIMESTAMP NOT NULL, PRIMARY KEY (epoch, seq))""",
+    """CREATE TABLE agent_camera_state (
+        camera_id TEXT PRIMARY KEY, device_id INTEGER, name TEXT, recorder_id TEXT,
+        hardware_id TEXT, address TEXT, enabled INTEGER, hardware_enabled INTEGER,
+        in_item_tree INTEGER, state TEXT, reported INTEGER, recording INTEGER,
+        error_no_connection INTEGER, error_writing_gop INTEGER, error_overflow INTEGER,
+        error_not_licensed INTEGER, es_state TEXT, status_at TIMESTAMP, changed_at TIMESTAMP,
+        used_bytes INTEGER, status TEXT, retention TEXT, streams TEXT, state_seq INTEGER,
+        updated_at TIMESTAMP NOT NULL)""",
+    """CREATE TABLE agent_hardware_state (
+        hardware_id TEXT PRIMARY KEY, name TEXT, recorder_id TEXT, address TEXT,
+        enabled INTEGER, in_item_tree INTEGER, model TEXT, driver TEXT, state TEXT,
+        status TEXT, state_seq INTEGER, updated_at TIMESTAMP NOT NULL)""",
+    """CREATE TABLE agent_recorder_state (
+        recorder_id TEXT PRIMARY KEY, device_id INTEGER, name TEXT, version TEXT,
+        connection_state TEXT, status TEXT, config TEXT, retention TEXT,
+        updated_at TIMESTAMP NOT NULL)""",
+    """CREATE TABLE agent_storage_state (
+        storage_id TEXT PRIMARY KEY, recorder_id TEXT, name TEXT, tier TEXT,
+        used_bytes INTEGER, free_bytes INTEGER, max_bytes INTEGER, disk_free_bytes INTEGER,
+        retain_days REAL, used_pct_of_max REAL, limited_by TEXT, status TEXT, config TEXT,
+        updated_at TIMESTAMP NOT NULL)""",
+    """CREATE TABLE agent_cleanup_candidates (
+        candidate_key TEXT PRIMARY KEY, kind TEXT, data TEXT, updated_at TIMESTAMP NOT NULL)""",
+    """CREATE TABLE milestone_agent_compare (
+        camera_id TEXT PRIMARY KEY, device_id INTEGER, netmon_status TEXT,
+        netmon_severity TEXT, ping TEXT, agent_state TEXT, verdict TEXT NOT NULL,
+        reason TEXT, updated_at TIMESTAMP NOT NULL)""",
+)
+
+
 def create_core_tables(engine) -> None:
     """Create the tables the poller / collectors / engine / API touch (SQLite)."""
     from sqlalchemy import text
@@ -831,6 +871,7 @@ def create_core_tables(engine) -> None:
             ACTION_AUDIT_DDL_SQLITE,
             *CAMERA_OPS_DDL_SQLITE,
             *AUTOMATION_DDL_SQLITE,
+            *MILESTONE_AGENT_DDL_SQLITE,
         ):
             conn.execute(text(ddl))
 
