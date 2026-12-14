@@ -41,6 +41,7 @@ from netmon.config import Config
 from netmon.seed import canon_mac
 from netmon.snapshots import write_snapshot
 from netmon.state import mark_stale, write_state, write_states
+from netmon.collectors.milestone_agent_status import state_source as status_source
 from netmon.collectors.ws_milestone import MilestoneEss
 
 # ESS event-type names → camera source_status. Resolved authoritatively from
@@ -734,8 +735,14 @@ class MilestoneCollector(Collector):
                  ess_narrow: bool = True, alarms_enabled: bool = True,
                  alarms_max_pages: int = 10,
                  retire_missing_after_s: float = 86400.0,
-                 register_new: bool = False, register_max: int = 200) -> None:
+                 register_new: bool = False, register_max: int = 200,
+                 agent_state: bool = False) -> None:
         super().__init__(engine)
+        #: Spec 36: the Milestone agent writes camera and recorder
+        #: `source_status`. This collector then reads no ESS at all and writes
+        #: no status — inventory, registration, addresses, alarms, groups and
+        #: views only.
+        self.agent_state = agent_state
         #: Spec 34: add cameras/recorders Milestone lists but the registry lacks.
         #: Off in the constructor (tests, standalone use); `from_config` turns it
         #: on from `[milestone] register_new`, default true.
@@ -785,7 +792,7 @@ class MilestoneCollector(Collector):
         # One WebSocket getState per cycle (~4 MB on this estate). Default on
         # because it replaces 2,659 stale `blind` rows with a real verdict;
         # disableable without a deploy, and failure is soft either way.
-        self.ess_enabled = ess_enabled
+        self.ess_enabled = ess_enabled and not agent_state
         self._etypes: dict[str, str] = {}
         # Consecutive failures before declaring every device blind. One blip
         # must not erase good state; a real outage must not read as healthy.
@@ -848,7 +855,8 @@ class MilestoneCollector(Collector):
                    in ("1", "true", "yes", "on"),
                    register_new=str(s.get("register_new", "true")).strip().lower()
                    in ("1", "true", "yes", "on"),
-                   register_max=int(s.get("register_max", 200) or 0))
+                   register_max=int(s.get("register_max", 200) or 0),
+                   agent_state=status_source(s) == "agent")
 
     def _register_new(self, servers: list[dict], cameras: list[dict]) -> int:
         """Add registry devices for Milestone cameras/recorders it has never seen
@@ -1492,6 +1500,13 @@ class MilestoneCollector(Collector):
             # Ageing does not wait for the Config API: a cycle that cannot read
             # /cameras re-confirms nothing either.
             self._sweep_stale(datetime.now(timezone.utc))
+            if self.agent_state:
+                # Spec 36: status belongs to the agent. A Config API outage
+                # costs inventory, not camera verdicts.
+                log.warning("milestone Config API cycle failed (%d in a row); status "
+                            "is the agent's and is left alone",
+                            self._consecutive_failures)
+                raise
             if self._consecutive_failures >= self.blind_after_failures:
                 # One more question before declaring the estate blind: is the
                 # gateway actually unreachable, or was a bulk endpoint merely
@@ -1567,7 +1582,9 @@ class MilestoneCollector(Collector):
             # to it. Falls back to the flag when the ESS could not be read.
             states = ess_rs.get(str(srv.get("id"))) or {}
             comm = states.get("comm_state") or ""
-            if comm:
+            if self.agent_state:
+                pass                      # spec 36: the agent writes recorders
+            elif comm:
                 # Milestone is inconsistent with its own state names: cameras
                 # and recorders both report "CommunicationStarted" with no
                 # space, while the sibling groups are "CPU Usage Normal" and

@@ -40,6 +40,7 @@ from sqlalchemy.engine import Engine
 
 from netmon import db
 from netmon.collectors.base import Collector
+from netmon.collectors import milestone_agent_status as status
 from netmon.collectors import milestone_retention
 from netmon.collectors.milestone_agent_client import AgentClient, AgentError
 from netmon.snapshots import write_snapshot
@@ -289,8 +290,14 @@ class AgentCore:
     def __init__(self, engine: Engine, client: AgentClient, *, page_limit: int = 1000,
                  max_pages: int = 20, retention_days: int = MAX_RETENTION_DAYS,
                  peek: bool = False,
-                 retention_policy: milestone_retention.Policy | None = None) -> None:
+                 retention_policy: milestone_retention.Policy | None = None,
+                 state_source: str = status.ESS,
+                 stale_after_s: float = status.STALE_AFTER_S) -> None:
         self.engine = engine
+        #: Spec 36: "agent" makes this the only writer of Milestone
+        #: source_status; "ess" keeps it in shadow.
+        self.state_source = state_source
+        self.stale_after_s = float(stale_after_s)
         self.retention_policy = retention_policy or milestone_retention.Policy()
         self.client = client
         self.page_limit = max(1, min(int(page_limit), 1000))
@@ -389,13 +396,27 @@ class AgentCore:
                       "data": _json(r.get("data")), "received_at": now} for r in fresh])
             state_seq = int(conn.execute(text(
                 "SELECT state_seq FROM milestone_agent_cursor WHERE id = 1")).scalar() or 0)
+            changed: set[str] = set()
             for r in fresh:
                 if r.get("kind") == "device_change" and int(r["seq"]) > state_seq:
-                    _apply_device_change(conn, int(r["seq"]), r.get("data") or {})
+                    cam = _apply_device_change(conn, int(r["seq"]), r.get("data") or {},
+                                               r.get("ts"))
+                    if cam:
+                        changed.add(cam)
             conn.execute(text("UPDATE milestone_agent_cursor SET last_seq = :s, "
                               "updated_at = :now WHERE id = 1 AND last_seq < :s"),
                          {"s": top, "now": now})
+        if changed and self.state_source == status.AGENT:
+            # After the commit: the verdict reads the row just moved.
+            status.write(self.engine, changed)
         return len(fresh)
+
+    def sweep_stale(self) -> int:
+        """Agent mode: lapse verdicts not re-confirmed in time. Runs before any
+        I/O in both tasks, so an unreachable agent still ages its readings."""
+        if self.state_source != status.AGENT:
+            return 0
+        return status.sweep_stale(self.engine, self.stale_after_s)
 
     # -- state ----------------------------------------------------------------
 
@@ -433,6 +454,12 @@ class AgentCore:
         # Spec 35: after the state it reads is in place. Raises → the task fails
         # loudly and the previous verdicts keep their old updated_at.
         milestone_retention.evaluate(self.engine, self.retention_policy, now)
+        # Spec 36: write camera/recorder status, or compare it in shadow.
+        if self.state_source == status.AGENT:
+            written += status.write(self.engine)
+            written += status.write_overflow(self.engine, now)
+        else:
+            status.shadow(self.engine, now)
         self.prune(now)
         return written
 
@@ -486,7 +513,7 @@ class AgentCore:
                           {"c": cutoff})
 
 
-def _apply_device_change(conn, seq: int, data: dict) -> None:
+def _apply_device_change(conn, seq: int, data: dict, ts: Any = None) -> str | None:
     """A device_change newer than the last /v1/state: move that row's state.
 
     Only the fields the record names are touched, and only when ``to`` carries
@@ -496,32 +523,37 @@ def _apply_device_change(conn, seq: int, data: dict) -> None:
     new_state = to.get("state") if isinstance(to, dict) else None
     dev = _guid(data.get("device_id"))
     if not dev or not new_state:
-        return
+        return None
     table, key = {"camera": ("agent_camera_state", "camera_id"),
                   "hardware": ("agent_hardware_state", "hardware_id")}.get(
         str(data.get("device_kind") or ""), (None, None))
     if table is None:
-        return
+        return None
     extra = ", changed_at = :changed" if table == "agent_camera_state" else ""
-    conn.execute(text(f"UPDATE {table} SET state = :state, state_seq = :seq{extra} "
-                      f"WHERE {key} = :id AND (state_seq IS NULL OR state_seq < :seq)"),
-                 {"state": str(new_state)[:24], "seq": seq, "id": dev,
-                  "changed": parse_ts(data.get("device_time"))})
+    # Milestone's own status time; the record's ts only when it is missing.
+    res = conn.execute(text(f"UPDATE {table} SET state = :state, state_seq = :seq{extra} "
+                            f"WHERE {key} = :id AND (state_seq IS NULL OR state_seq < :seq)"),
+                       {"state": str(new_state)[:24], "seq": seq, "id": dev,
+                        "changed": parse_ts(data.get("device_time")) or parse_ts(ts)})
+    if table == "agent_camera_state" and res.rowcount:
+        return dev
+    return None
 
 
 # ----------------------------------------------------------------- tasks ---
 
 class MilestoneAgentRecords(Collector):
     name = RECORDS_TASK
-    interval_s = 20.0
+    interval_s = 5.0
     timeout_s = 120.0
 
-    def __init__(self, engine: Engine, core: AgentCore, interval_s: float = 20.0) -> None:
+    def __init__(self, engine: Engine, core: AgentCore, interval_s: float = 5.0) -> None:
         super().__init__(engine)
         self.core = core
         self.interval_s = float(interval_s)
 
     async def run_once(self) -> int:
+        self.core.sweep_stale()
         n = await self.core.pull_records()
         if self.core.resync_pending():
             # A gap or a new epoch: the raw stream is incomplete, so take the
@@ -544,6 +576,7 @@ class MilestoneAgentState(Collector):
         self.interval_s = float(interval_s)
 
     async def run_once(self) -> int:
+        self.core.sweep_stale()
         return await self.core.sync_state()
 
 
@@ -551,6 +584,8 @@ def build(engine: Engine, cfg: Any, *, peek: bool = False
           ) -> tuple[MilestoneAgentRecords, MilestoneAgentState]:
     t = cfg.sources.get("milestone_agent")
     s = t.settings if t else {}
+    m = cfg.sources.get("milestone")
+    ms = m.settings if m else {}
     client = AgentClient(
         s.get("base_url", ""), s.get("token", ""),
         verify_ssl=_setting_bool(s.get("verify_ssl"), True),
@@ -561,8 +596,10 @@ def build(engine: Engine, cfg: Any, *, peek: bool = False
                      max_pages=int(s.get("max_pages") or 20),
                      retention_days=int(s.get("raw_retention_days") or MAX_RETENTION_DAYS),
                      peek=peek,
-                     retention_policy=milestone_retention.Policy.from_settings(s))
-    return (MilestoneAgentRecords(engine, core, float(s.get("records_interval_s") or 20)),
+                     retention_policy=milestone_retention.Policy.from_settings(s),
+                     state_source=status.state_source(ms),
+                     stale_after_s=float(s.get("stale_after_s") or status.STALE_AFTER_S))
+    return (MilestoneAgentRecords(engine, core, float(s.get("records_interval_s") or 5)),
             MilestoneAgentState(engine, core, float(s.get("state_interval_s") or 300)))
 
 

@@ -334,6 +334,11 @@ retire_missing_after_s = 86400
 # seen (no device with that GUID in any state). Placed at their recorder's site.
 register_new = true
 register_max = 200
+# Who writes camera/recorder status (spec 36): `ess` = Events & State snapshot
+# + live stream, with the Milestone agent comparing in shadow; `agent` = the
+# Milestone agent only (no ESS, no fallback; stale after [milestone_agent]
+# stale_after_s, never down).
+state_source = ess
 
 [threecx]
 # 3CX v20 REST API (voice). Read-only. OAuth2 client-credentials.
@@ -357,15 +362,17 @@ stale_after_s = 604800
 [milestone_agent]
 # NetMonMilestoneAgent on the Milestone management host (spec 33). NetMon PULLS
 # over HTTPS: GET only, bearer token, NetMon's address allow-listed on the agent.
-# Side by side with [milestone]: writes its own tables (agent_*_state,
-# milestone_agent_records, milestone_agent_compare), never camera state or alerts.
+# Writes its own tables (agent_*_state, milestone_agent_records,
+# milestone_agent_compare), recorder retention/headroom (spec 35), and camera and
+# recorder status only when [milestone] state_source = agent (spec 36).
 enabled = false
 # base_url = https://mimon.example.internal:8471
 # token: set it on the Settings page (stored sealed), not here.
 # Internal CA root (PEM) that signed the agent certificate:
 # ca_file = /etc/netmon/tcs-domain-ca-root.pem
 verify_ssl = true
-records_interval_s = 20
+records_interval_s = 5
+# stale_after_s = 900
 state_interval_s = 300
 page_limit = 1000
 max_pages = 20

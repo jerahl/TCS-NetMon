@@ -245,6 +245,10 @@ REGISTRY: list[SettingDef] = [
        "placed at their recorder's site (spec 34).", restart=True),
     _d("milestone.register_max", "int", 200, "New devices per cycle (max)", min=0,
        restart=True),
+    _d("milestone.state_source", "str", "ess", "Camera/recorder status source",
+       "'ess': the Events & State snapshot and live stream, with the Milestone "
+       "agent comparing in shadow. 'agent': the Milestone agent only; no ESS, "
+       "no fallback (spec 36).", restart=True),
     _d("milestone.alarms_enabled", "bool", True, "Read open Milestone alarms",
        "Each cycle, GET the Alarm Manager's alarms that are not Closed (spec 28). "
        "Read-only: acknowledging and closing stay in the Smart Client. Off keeps "
@@ -283,8 +287,13 @@ REGISTRY: list[SettingDef] = [
     _d("milestone_agent.ca_file", "str", "", "CA certificate file (PEM)",
        "Path on the NetMon host to the internal CA root that signed the agent's "
        "certificate. Hostname checking stays on.", restart=True),
-    _d("milestone_agent.records_interval_s", "int", 20, "Records pull interval (s)",
-       min=10, restart=True),
+    _d("milestone_agent.records_interval_s", "int", 5, "Records pull interval (s)",
+       "How quickly a camera status change reaches NetMon once the agent has it "
+       "(about a second after Milestone). One request is ~50 ms.",
+       min=5, restart=True),
+    _d("milestone_agent.stale_after_s", "int", 900, "Status stale after (s)",
+       "With the agent as the status source: readings it has not re-confirmed "
+       "in this long show as stale, never down.", min=300, restart=True),
     _d("milestone_agent.state_interval_s", "int", 300, "State pull interval (s)",
        min=60, restart=True),
     _d("milestone_agent.page_limit", "int", 1000, "Records per request", min=100, max=1000,

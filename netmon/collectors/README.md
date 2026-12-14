@@ -431,6 +431,16 @@ Default off (`[milestone_agent] enabled`).
 - **Debug:** `python -m netmon.collectors.milestone_agent --once` peeks (acks
   nothing); `--ack` does a real pull.
 
+### Status from the agent (`milestone_agent_status.py`, spec 36)
+
+`[milestone] state_source` controls who writes camera and recorder `source_status`:
+
+- **`ess` (default):** the Milestone collector's ESS snapshot and live stream. The agent runs in **shadow**: it logs differences that hold for two state syncs (`agent shadow: disagree …` / `resolved …`) and keeps them in the `milestone_agent.shadow` snapshot.
+- **`agent`:** the agent only, with no ESS and no fallback.
+  - Full verdicts on each `/v1/state` sync; single cameras from `device_change` records (pulled every 5 s), timed by Milestone's `device_time`.
+  - Readings not re-confirmed within `stale_after_s` (900) go `stale`, never down.
+  - The Config API reader keeps inventory and writes no status.
+
 ### Recorder footage retention (`milestone_retention.py`, spec 35)
 
 At the end of each state cycle, each recording server gets two dimensions,
