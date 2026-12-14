@@ -294,6 +294,10 @@ REGISTRY: list[SettingDef] = [
     _d("milestone_agent.stale_after_s", "int", 900, "Status stale after (s)",
        "With the agent as the status source: readings it has not re-confirmed "
        "in this long show as stale, never down.", min=300, restart=True),
+    _d("milestone_agent.recorder_fault_hold_s", "int", 300, "Recorder fault hold (s)",
+       "A camera must report a recording error this long before it shows as "
+       "recorder fault; until then it keeps its last status. 0 shows every one.",
+       min=0, max=3600, restart=True),
     _d("milestone_agent.state_interval_s", "int", 300, "State pull interval (s)",
        min=60, restart=True),
     _d("milestone_agent.page_limit", "int", 1000, "Records per request", min=100, max=1000,

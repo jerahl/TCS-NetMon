@@ -267,3 +267,91 @@ def test_agent_compare_endpoint_carries_the_shadow(tmp_path):
     asyncio.run(_core(e, agent).sync_state())
     out = agent_compare(engine=e, _user=None)
     assert out["shadow"]["compared"] >= 3 and out["shadow_at"]
+
+
+# ------------------------------------------------- recorder fault hold ---
+
+def test_held_rule():
+    now = datetime(2026, 12, 14, 17, 0, tzinfo=timezone.utc)
+    rf, down = ("recorder_fault", "warn"), ("down", "crit")
+    assert st.held(rf, now - timedelta(seconds=60), 300, now)
+    assert not st.held(rf, now - timedelta(seconds=301), 300, now)
+    assert not st.held(rf, None, 300, now)               # untimed: shown, not hidden
+    assert not st.held(rf, now, 0, now)                  # hold off
+    assert not st.held(down, now, 300, now)              # only recorder faults wait
+
+
+def test_short_recording_error_spell_never_shows(tmp_path):
+    """The 2026-12-14 pattern: overflow for ~15 s, then ok — no flap shown."""
+    e, agent = _engine(tmp_path), FakeAgent()
+    core = _core(e, agent, state_source="agent")
+    asyncio.run(core.sync_state())
+    now = datetime.now(timezone.utc)
+    agent.add("device_change", {"device_kind": "camera", "device_id": CAM_A,
+                                "to": {"state": "recording_error"},
+                                "device_time": now.isoformat()})
+    asyncio.run(ma.MilestoneAgentRecords(e, core).run_once())
+    assert _src(e, 1)["value"] == "up"
+    agent.add("device_change", {"device_kind": "camera", "device_id": CAM_A,
+                                "to": {"state": "ok"},
+                                "device_time": (now + timedelta(seconds=15)).isoformat()})
+    asyncio.run(ma.MilestoneAgentRecords(e, core).run_once())
+    assert _src(e, 1)["value"] == "up"
+    assert [r["new_value"] for r in _events(e, 1)] == []  # nothing logged at all
+
+
+def test_held_fault_shows_once_the_hold_runs_out_timed_from_its_start(tmp_path):
+    e, agent = _engine(tmp_path), FakeAgent()
+    core = _core(e, agent, state_source="agent")
+    asyncio.run(core.sync_state())
+    began = datetime.now(timezone.utc) - timedelta(seconds=200)
+    agent.add("device_change", {"device_kind": "camera", "device_id": CAM_A,
+                                "to": {"state": "recording_error"},
+                                "device_time": began.isoformat()})
+    asyncio.run(ma.MilestoneAgentRecords(e, core).run_once())
+    assert _src(e, 1)["value"] == "up"
+    # Full state sync inside the hold also keeps it back.
+    agent.cameras[0]["state"] = "recording_error"
+    agent.cameras[0]["changed_at"] = began.isoformat()
+    asyncio.run(core.sync_state())
+    assert _src(e, 1)["value"] == "up"
+    # 101 s later the hold has run out: the next records cycle promotes it.
+    with e.begin() as c:
+        c.execute(text("UPDATE agent_camera_state SET changed_at = :t WHERE camera_id = :c"),
+                  {"t": (began - timedelta(seconds=101)).replace(tzinfo=None), "c": CAM_A})
+    asyncio.run(ma.MilestoneAgentRecords(e, core).run_once())
+    assert (_src(e, 1)["value"], _src(e, 1)["severity"]) == ("recorder_fault", "warn")
+    ev = _events(e, 1)[-1]
+    assert ev["new_value"] == "recorder_fault"
+    assert str(ev["occurred_at"]).startswith(
+        (began - timedelta(seconds=101)).strftime("%Y-%m-%d %H:%M"))
+    # Recovery is immediate.
+    agent.add("device_change", {"device_kind": "camera", "device_id": CAM_A,
+                                "to": {"state": "ok"}})
+    asyncio.run(ma.MilestoneAgentRecords(e, core).run_once())
+    assert _src(e, 1)["value"] == "up"
+
+
+def test_down_is_never_held(tmp_path):
+    e, agent = _engine(tmp_path), FakeAgent()
+    core = _core(e, agent, state_source="agent")
+    asyncio.run(core.sync_state())
+    agent.add("device_change", {"device_kind": "camera", "device_id": CAM_A,
+                                "to": {"state": "no_connection"},
+                                "device_time": datetime.now(timezone.utc).isoformat()})
+    asyncio.run(ma.MilestoneAgentRecords(e, core).run_once())
+    assert _src(e, 1)["value"] == "down"
+
+
+def test_hold_setting():
+    from netmon.config import SourceToggle
+
+    class Cfg:
+        sources = {"milestone_agent": SourceToggle(enabled=True, settings={
+            "base_url": "https://agent.example:8471", "token": "0" * 64,
+            "recorder_fault_hold_s": "0"}),
+                   "milestone": SourceToggle(enabled=True, settings={"state_source": "agent"})}
+    assert ma.build(None, Cfg)[0].core.recorder_fault_hold_s == 0.0
+    del Cfg.sources["milestone_agent"].settings["recorder_fault_hold_s"]
+    assert ma.build(None, Cfg)[0].core.recorder_fault_hold_s == 300.0
+    assert {d.key: d for d in REGISTRY}["milestone_agent.recorder_fault_hold_s"].default == 300

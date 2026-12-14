@@ -35,6 +35,13 @@ DIMENSION = "source_status"
 SHADOW_SNAPSHOT = "milestone_agent.shadow"
 ESS, AGENT = "ess", "agent"
 STALE_AFTER_S = 900.0
+#: A camera must sit in `recording_error` this long before it reads
+#: `recorder_fault` (owner, 2026-12-14). On the first afternoon of agent-only
+#: status, BHS, EMS, SKY and WMS cameras flipped ok <-> recording_error about
+#: 6,400 times an hour, each spell a few minutes; showing every one made the
+#: status unreadable. Until the hold is met the camera keeps its last verdict.
+#: Recovery to `ok` is never held.
+RECORDER_FAULT_HOLD_S = 300.0
 #: Verdicts that lapse to ``stale`` when the agent stops confirming them.
 STALEABLE = ("up", "down", "recorder_fault")
 #: A disagreement is logged once it holds for this many state syncs in a row,
@@ -93,12 +100,25 @@ def _utc(v: Any) -> datetime | None:
 
 # --- I/O ---------------------------------------------------------------------
 
-def verdicts(engine: Engine, camera_ids: set[str] | None = None
+def held(verdict: tuple[str, str], changed_at: datetime | None, hold_s: float,
+         now: datetime) -> bool:
+    """True while a ``recorder_fault`` is younger than the hold.
+
+    No change time → not held: the fault cannot be timed, and hiding it
+    indefinitely would be the worse error."""
+    return (verdict[0] == "recorder_fault" and hold_s > 0 and changed_at is not None
+            and now - changed_at < timedelta(seconds=hold_s))
+
+
+def verdicts(engine: Engine, camera_ids: set[str] | None = None, hold_s: float = 0.0,
+             now: datetime | None = None
              ) -> tuple[list[tuple[int, str, str, str, str]], dict[tuple[int, str], datetime]]:
     """State rows (and Milestone's change time per row) from the agent tables.
 
     ``camera_ids`` narrows to some cameras and leaves recorders out — the
-    ``device_change`` path."""
+    ``device_change`` path. A ``recorder_fault`` still inside ``hold_s`` is
+    left out, so the camera keeps whatever it showed before."""
+    now = _utc(now) or datetime.now(timezone.utc)
     rows: list[tuple[int, str, str, str, str]] = []
     times: dict[tuple[int, str], datetime] = {}
     cams = db.fetch_all(engine, "SELECT camera_id, device_id, state, changed_at "
@@ -110,8 +130,10 @@ def verdicts(engine: Engine, camera_ids: set[str] | None = None
         if v is None:
             continue
         dev = int(c["device_id"])
-        rows.append((dev, DIMENSION, v[0], v[1], SOURCE))
         at = _utc(c["changed_at"])
+        if held(v, at, hold_s, now):
+            continue
+        rows.append((dev, DIMENSION, v[0], v[1], SOURCE))
         if at:
             times[(dev, DIMENSION)] = at
     if camera_ids is None:
@@ -123,10 +145,32 @@ def verdicts(engine: Engine, camera_ids: set[str] | None = None
     return rows, times
 
 
-def write(engine: Engine, camera_ids: set[str] | None = None) -> int:
+def write(engine: Engine, camera_ids: set[str] | None = None,
+          hold_s: float = RECORDER_FAULT_HOLD_S) -> int:
     """Agent mode: write the verdicts. Returns how many changed."""
-    rows, times = verdicts(engine, camera_ids)
+    rows, times = verdicts(engine, camera_ids, hold_s)
     return write_states(engine, rows, event_times=times)
+
+
+def promote_held(engine: Engine, hold_s: float = RECORDER_FAULT_HOLD_S,
+                 now: datetime | None = None) -> int:
+    """Agent mode: show faults whose hold has run out since the last write.
+
+    Runs every records cycle (5 s), so a fault that holds reads
+    `recorder_fault` within seconds of the hold, not at the next 5-minute
+    state sync. Its event time is when the fault began."""
+    now = _utc(now) or datetime.now(timezone.utc)
+    due = {str(r["camera_id"]).lower() for r in db.fetch_all(
+        engine,
+        "SELECT a.camera_id FROM agent_camera_state a "
+        "LEFT JOIN device_state s ON s.device_id = a.device_id "
+        " AND s.dimension = 'source_status' "
+        "WHERE a.device_id IS NOT NULL AND a.state = 'recording_error' "
+        "AND (s.value IS NULL OR s.value <> 'recorder_fault')")}
+    if not due:
+        return 0
+    rows, times = verdicts(engine, due, hold_s, now)
+    return write_states(engine, rows, event_times=times) if rows else 0
 
 
 def write_overflow(engine: Engine, now: datetime) -> int:

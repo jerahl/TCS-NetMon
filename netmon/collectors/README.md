@@ -439,6 +439,7 @@ Default off (`[milestone_agent] enabled`).
 - **`agent`:** the agent only, with no ESS and no fallback.
   - Full verdicts on each `/v1/state` sync; single cameras from `device_change` records (pulled every 5 s), timed by Milestone's `device_time`.
   - Readings not re-confirmed within `stale_after_s` (900) go `stale`, never down.
+  - `recording_error` must last `recorder_fault_hold_s` (300) before it shows as `recorder_fault`, because the feed-overflow flag flaps every few seconds on busy recorders. Recovery is never held.
   - The Config API reader keeps inventory and writes no status.
 
 ### Recorder footage retention (`milestone_retention.py`, spec 35)

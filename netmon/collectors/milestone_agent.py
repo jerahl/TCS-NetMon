@@ -292,12 +292,14 @@ class AgentCore:
                  peek: bool = False,
                  retention_policy: milestone_retention.Policy | None = None,
                  state_source: str = status.ESS,
-                 stale_after_s: float = status.STALE_AFTER_S) -> None:
+                 stale_after_s: float = status.STALE_AFTER_S,
+                 recorder_fault_hold_s: float = status.RECORDER_FAULT_HOLD_S) -> None:
         self.engine = engine
         #: Spec 36: "agent" makes this the only writer of Milestone
         #: source_status; "ess" keeps it in shadow.
         self.state_source = state_source
         self.stale_after_s = float(stale_after_s)
+        self.recorder_fault_hold_s = max(0.0, float(recorder_fault_hold_s))
         self.retention_policy = retention_policy or milestone_retention.Policy()
         self.client = client
         self.page_limit = max(1, min(int(page_limit), 1000))
@@ -408,7 +410,7 @@ class AgentCore:
                          {"s": top, "now": now})
         if changed and self.state_source == status.AGENT:
             # After the commit: the verdict reads the row just moved.
-            status.write(self.engine, changed)
+            status.write(self.engine, changed, self.recorder_fault_hold_s)
         return len(fresh)
 
     def sweep_stale(self) -> int:
@@ -417,6 +419,12 @@ class AgentCore:
         if self.state_source != status.AGENT:
             return 0
         return status.sweep_stale(self.engine, self.stale_after_s)
+
+    def promote_held(self) -> int:
+        """Agent mode: recorder faults whose hold has just run out."""
+        if self.state_source != status.AGENT:
+            return 0
+        return status.promote_held(self.engine, self.recorder_fault_hold_s)
 
     # -- state ----------------------------------------------------------------
 
@@ -456,7 +464,7 @@ class AgentCore:
         milestone_retention.evaluate(self.engine, self.retention_policy, now)
         # Spec 36: write camera/recorder status, or compare it in shadow.
         if self.state_source == status.AGENT:
-            written += status.write(self.engine)
+            written += status.write(self.engine, hold_s=self.recorder_fault_hold_s)
             written += status.write_overflow(self.engine, now)
         else:
             status.shadow(self.engine, now)
@@ -555,6 +563,7 @@ class MilestoneAgentRecords(Collector):
     async def run_once(self) -> int:
         self.core.sweep_stale()
         n = await self.core.pull_records()
+        self.core.promote_held()
         if self.core.resync_pending():
             # A gap or a new epoch: the raw stream is incomplete, so take the
             # agent's state now rather than waiting for the 5-minute task.
@@ -598,7 +607,11 @@ def build(engine: Engine, cfg: Any, *, peek: bool = False
                      peek=peek,
                      retention_policy=milestone_retention.Policy.from_settings(s),
                      state_source=status.state_source(ms),
-                     stale_after_s=float(s.get("stale_after_s") or status.STALE_AFTER_S))
+                     stale_after_s=float(s.get("stale_after_s") or status.STALE_AFTER_S),
+                     recorder_fault_hold_s=float(
+                         s.get("recorder_fault_hold_s", status.RECORDER_FAULT_HOLD_S)
+                         if s.get("recorder_fault_hold_s") not in (None, "")
+                         else status.RECORDER_FAULT_HOLD_S))
     return (MilestoneAgentRecords(engine, core, float(s.get("records_interval_s") or 5)),
             MilestoneAgentState(engine, core, float(s.get("state_interval_s") or 300)))
 
