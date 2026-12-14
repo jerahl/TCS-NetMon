@@ -28,6 +28,8 @@ CREATE TABLE devices (
     milestone_hardware_id TEXT,
     rconfig_device_id TEXT,
     threecx_ref TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     milestone_missing_since TIMESTAMP,
     retired_at TIMESTAMP,
     retired_reason TEXT

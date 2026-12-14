@@ -42,6 +42,10 @@ class Dimension(str, Enum):
     reachability = "reachability"
     # Recorder hardware from iDRAC Redfish (spec 27, migration 044).
     hardware = "hardware"
+    # Recorder footage days held and live-storage headroom from the Milestone
+    # agent (spec 35, migration 050).
+    retention = "retention"
+    storage_headroom = "storage_headroom"
 
 
 class Severity(str, Enum):

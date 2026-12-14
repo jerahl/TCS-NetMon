@@ -271,8 +271,9 @@ REGISTRY: list[SettingDef] = [
     # once at startup, like every other collector.
     # --- milestone_agent (spec 33): side by side with [milestone], default off ---
     _d("milestone_agent.enabled", "bool", False, "Enable Milestone agent ingestion",
-       "Pulls the NetMonMilestoneAgent API. Side by side only: writes its own "
-       "tables, never camera state or alerts.", restart=True),
+       "Pulls the NetMonMilestoneAgent API. Camera state stays with [milestone]; "
+       "the agent adds only recorder footage retention and storage headroom "
+       "(spec 35).", restart=True),
     _d("milestone_agent.base_url", "str", "", "Agent URL",
        "e.g. https://mimon.example:8471", restart=True),
     _d("milestone_agent.token", "secret", "", "Agent bearer token",
@@ -293,6 +294,26 @@ REGISTRY: list[SettingDef] = [
     _d("milestone_agent.raw_retention_days", "int", 14, "Raw record retention (days)",
        "Owner-approved window for the side-by-side; 14 is the maximum.",
        min=1, max=14, restart=True),
+    # Recorder footage retention alert (spec 35). Days and percentages.
+    _d("milestone_agent.retention_target_days", "int", 30, "Footage target (days)",
+       "Days every recorder should hold. A recorder configured for fewer days is "
+       "measured against its own setting.", min=1, max=365, restart=True),
+    _d("milestone_agent.retention_warn_allowance_days", "int", 1,
+       "Warning below target minus (days)",
+       "Milestone deletes in cycles, so a 30-day recorder normally holds ~29.3.",
+       min=0, max=30, restart=True),
+    _d("milestone_agent.retention_crit_allowance_days", "int", 3,
+       "Critical below target minus (days)", min=0, max=30, restart=True),
+    _d("milestone_agent.retention_camera_allowance_days", "int", 2,
+       "List cameras below target minus (days)",
+       "Per-camera list on the retention view; never an alert.", min=0, max=30,
+       restart=True),
+    _d("milestone_agent.retention_max_used_pct", "int", 95,
+       "Headroom: size limit used (%)", min=50, max=100, restart=True),
+    _d("milestone_agent.retention_disk_free_pct", "int", 5,
+       "Headroom: disk free below (%)", min=0, max=50, restart=True),
+    _d("milestone_agent.retention_projection_days", "int", 33,
+       "Headroom: projected days below", min=1, max=365, restart=True),
 
     _d("idrac.enabled", "bool", False, "Enable iDRAC collector (recorders only)", restart=True),
     _d("idrac.hosts", "str", "", "iDRAC addresses",

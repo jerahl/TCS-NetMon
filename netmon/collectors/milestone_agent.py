@@ -40,6 +40,7 @@ from sqlalchemy.engine import Engine
 
 from netmon import db
 from netmon.collectors.base import Collector
+from netmon.collectors import milestone_retention
 from netmon.collectors.milestone_agent_client import AgentClient, AgentError
 from netmon.snapshots import write_snapshot
 
@@ -287,8 +288,10 @@ class AgentCore:
 
     def __init__(self, engine: Engine, client: AgentClient, *, page_limit: int = 1000,
                  max_pages: int = 20, retention_days: int = MAX_RETENTION_DAYS,
-                 peek: bool = False) -> None:
+                 peek: bool = False,
+                 retention_policy: milestone_retention.Policy | None = None) -> None:
         self.engine = engine
+        self.retention_policy = retention_policy or milestone_retention.Policy()
         self.client = client
         self.page_limit = max(1, min(int(page_limit), 1000))
         self.max_pages = max(1, int(max_pages))
@@ -427,6 +430,9 @@ class AgentCore:
             cleanup_rows(state.get("cleanup_candidates") or state.get("cleanup") or [], now))
         self._update_cursor(state_seq=state_seq, resync_pending=0)
         self.build_compare(now)
+        # Spec 35: after the state it reads is in place. Raises → the task fails
+        # loudly and the previous verdicts keep their old updated_at.
+        milestone_retention.evaluate(self.engine, self.retention_policy, now)
         self.prune(now)
         return written
 
@@ -554,7 +560,8 @@ def build(engine: Engine, cfg: Any, *, peek: bool = False
                      page_limit=int(s.get("page_limit") or 1000),
                      max_pages=int(s.get("max_pages") or 20),
                      retention_days=int(s.get("raw_retention_days") or MAX_RETENTION_DAYS),
-                     peek=peek)
+                     peek=peek,
+                     retention_policy=milestone_retention.Policy.from_settings(s))
     return (MilestoneAgentRecords(engine, core, float(s.get("records_interval_s") or 20)),
             MilestoneAgentState(engine, core, float(s.get("state_interval_s") or 300)))
 

@@ -82,7 +82,7 @@ Two supervisor tasks in `netmon.service`, each with its own NetMon Status row (`
 * A state with no cameras counts as a failed read, because replace-on-refresh would otherwise empty the table.
 * A failed health read stores `ok=false` on the snapshot.
 
-**Side by side only.** Nothing writes `device_state`, `state_events`, `cameras`, `recording_servers` or alerts.
+**Side by side only.** Nothing writes `device_state`, `state_events`, `cameras`, `recording_servers` or alerts. *Amended by spec 35 (2026-12-14):* recording servers get two agent-only dimensions, `retention` and `storage_headroom`, which drive alerts; camera state is unchanged.
 
 ## 4. The comparison
 
