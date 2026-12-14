@@ -38,6 +38,21 @@ The Milestone Config API reader is unchanged in both modes: inventory, registrat
   - NetMon now pulls records every **5 s** by default (`records_interval_s`, was 20; each call takes about 50 ms).
 - **Change time:** `state_events.occurred_at` is Milestone's `device_time`, falling back to the record's `ts`. `updated_at` is always when NetMon heard, which is what staleness reads.
 
+## 3a. Recorder fault hold (owner, 2026-12-14)
+
+- **What happened:** within an hour of the switch (2026-12-14 16:46 UTC), about 6,400 ok ↔ `recording_error` changes an hour came in, on BHS (234 cameras), EMS (128), SKY (53) and WMS (56).
+- **MiMon's finding:** these are the recorders' own **feed overflow** flags. Dozens of cameras on a recorder set the flag within about 10 s of each other, hold it for 12–17 s, and clear it together, every 20–40 s on BHS. These are real short recording gaps (dropped frames), most likely from storage I/O. The ESS never showed them as faults.
+- **The hold:** a camera must stay in `recording_error` for `recorder_fault_hold_s` (default **300**) before it reads `recorder_fault`. Until then it keeps its last verdict.
+  - Timed from the fault's start (`changed_at`, i.e. Milestone's `device_time`). Once the hold runs out, the next records cycle promotes it within 5 s, and the event is dated when the fault began.
+  - Recovery to `ok` is immediate.
+  - `down` is never held.
+  - A fault with no change time isn't held: hiding it indefinitely would be worse.
+  - `0` turns the hold off.
+
+**Not done yet (MiMon's suggestion):**
+- a per-recorder overflow roll-up: episodes per hour, cameras affected, time in overflow, and a warning above about 100 episodes an hour or 2% of camera-time;
+- a separate, unheld path for `error_writing_gop`.
+
 ## 4. When the agent goes quiet (CLAUDE.md §4.5)
 
 - **Stale, not down:** in `agent` mode, both agent tasks first lapse every agent verdict (up, down or recorder_fault) not re-confirmed within `stale_after_s` (900 s) to `stale`. This runs even if the agent can't be reached. Nothing is marked down, and there is no ESS fallback.
