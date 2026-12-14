@@ -102,11 +102,17 @@ def device_down(d: dict[str, Any]) -> bool:
 def write_states(
     engine: Engine,
     rows: list[tuple[int, str, str, str, str]],
+    event_times: dict[tuple[int, str], datetime] | None = None,
 ) -> int:
     """Batched :func:`write_state` — same semantics, three statements.
 
     ``rows`` is ``(device_id, dimension, value, severity, source)``.
     Returns how many values actually changed.
+
+    ``event_times`` optionally gives, per ``(device_id, dimension)``, when the
+    source says the change happened (e.g. Milestone's own status time); it is
+    used for that row's ``state_events.occurred_at``. ``updated_at`` is always
+    now — it is when NetMon last heard, which staleness reads.
 
     Why this exists: ``write_state`` does a SELECT plus an upsert, each in its
     own transaction, which is fine for a switch sweep and ruinous for a camera
@@ -154,7 +160,8 @@ def write_states(
             (updates if key in current else inserts).append(payload)
             old = current.get(key, "unknown")
             if old != value:
-                events.append({**payload, "old": old})
+                at = (event_times or {}).get(key)
+                events.append({**payload, "old": old, "at": at or now})
 
         if updates:
             conn.execute(text(
@@ -193,7 +200,8 @@ def _as_utc(value: Any) -> datetime | None:
 
 
 def mark_stale(engine: Engine, dimension: str, source: str, cutoff: datetime,
-               device_ids: set[int] | None = None) -> list[int]:
+               device_ids: set[int] | None = None,
+               values: tuple[str, ...] = ("up", "down")) -> list[int]:
     """Flip ``up``/``down`` rows ``source`` last confirmed before ``cutoff`` to ``stale``.
 
     Unlike :func:`write_states`, ``updated_at`` is **kept**: it is the moment the
@@ -206,14 +214,15 @@ def mark_stale(engine: Engine, dimension: str, source: str, cutoff: datetime,
     cameras still showed Milestone-down — and drove alerts and automation runs —
     on readings up to two months old.
 
-    ``device_ids`` narrows the sweep (e.g. to cameras). Returns the device ids
-    flipped.
+    ``device_ids`` narrows the sweep (e.g. to cameras); ``values`` are the
+    verdicts that can lapse. Returns the device ids flipped.
     """
+    ph = ", ".join(f":v{i}" for i in range(len(values)))
     rows = db.fetch_all(
         engine,
         "SELECT device_id, value, updated_at FROM device_state "
-        "WHERE dimension = :dim AND source = :src AND value IN ('up', 'down')",
-        {"dim": dimension, "src": source})
+        f"WHERE dimension = :dim AND source = :src AND value IN ({ph})",
+        {"dim": dimension, "src": source, **{f"v{i}": v for i, v in enumerate(values)}})
     now = datetime.now(timezone.utc)
     lapsed = []
     for r in rows:

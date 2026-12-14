@@ -1112,7 +1112,9 @@ def agent_compare(verdict: str | None = None, limit: int = 500,
     cursor = db.fetch_one(engine, "SELECT epoch, last_seq, state_seq, resync_pending, gap_from, "
                                   "gap_to, gap_count, gap_at, updated_at "
                                   "FROM milestone_agent_cursor WHERE id = 1")
+    shadow = read_snapshot(engine, "milestone_agent.shadow") or {}
     return {"rows": rows, "summary": summary.get("payload"),
+            "shadow": shadow.get("payload"), "shadow_at": shadow.get("updated_at"),
             "summary_at": summary.get("updated_at"), "health": health.get("payload"),
             "health_ok": health.get("ok"), "health_at": health.get("updated_at"),
             "cursor": cursor}

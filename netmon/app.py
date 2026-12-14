@@ -165,7 +165,14 @@ def register_tasks(app: FastAPI, cfg: Config, engine) -> None:
             # cycle above is unchanged and remains the only ESS reader.
             ms_settings = (cfg.sources.get("milestone").settings
                            if cfg.sources.get("milestone") else {})
-            if str(ms_settings.get("ess_live", "")).strip().lower() in ("1", "true", "yes", "on"):
+            if ms.agent_state:
+                # Spec 36: status comes from the Milestone agent only. The ESS
+                # snapshot and live stream are off; drop their Status rows so
+                # they do not sit there as failing forever.
+                db.execute(engine, "DELETE FROM collector_health WHERE name IN "
+                                   "('milestone_ess_snapshot', 'milestone_ess_live')")
+                log.info("Milestone status source: agent (ESS snapshot and live stream off)")
+            elif str(ms_settings.get("ess_live", "")).strip().lower() in ("1", "true", "yes", "on"):
                 ess_live = EssLive.from_collector(engine, ms, ms_settings)
                 app.state.ess_live = ess_live
                 supervisor.register("milestone_ess_live", ess_live.run,
@@ -174,8 +181,9 @@ def register_tasks(app: FastAPI, cfg: Config, engine) -> None:
                          "(camera source_status deltas)",
                          ess_live.flush_s, ess_live.watchdog_s)
 
-    # Milestone agent on MIMON (spec 33) — side by side with the collector
-    # above, never instead of it. Default off. Writes only its own tables.
+    # Milestone agent on MIMON (spec 33). Default off. Writes its own tables,
+    # recorder retention (spec 35), and — with `[milestone] state_source =
+    # agent` — Milestone camera/recorder status (spec 36); otherwise shadow.
     if cfg.source_enabled("milestone_agent"):
         try:
             ma_records, ma_state = milestone_agent.build(engine, cfg)
