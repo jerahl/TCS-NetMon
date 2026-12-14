@@ -1116,3 +1116,30 @@ def agent_compare(verdict: str | None = None, limit: int = 500,
             "summary_at": summary.get("updated_at"), "health": health.get("payload"),
             "health_ok": health.get("ok"), "health_at": health.get("updated_at"),
             "cursor": cursor}
+
+
+@router.get("/retention")
+def recorder_retention(recorder: str | None = None,
+                       engine: Engine = Depends(get_engine),
+                       _user=Depends(require_role(Role.viewer))) -> dict:
+    """Recorder footage retention and storage headroom (spec 35).
+
+    One row per recorder: target, days held, verdicts with reasons, live
+    storages with their projection, and the cameras short on footage.
+    ``recorder`` narrows to one recorder (id, device id or name). The payload's
+    ``generated_at`` and ``updated_at`` show its age; ``ok`` false means the
+    last evaluation failed and this is the previous one (§4.5)."""
+    snap = read_snapshot(engine, "milestone_agent.retention")
+    if not snap:
+        return {"recorders": [], "summary": None, "policy": None, "generated_at": None,
+                "updated_at": None, "ok": None}
+    payload = snap.get("payload") or {}
+    rows = payload.get("recorders") or []
+    if recorder:
+        key = recorder.strip().lower()
+        rows = [r for r in rows if key in (str(r.get("recorder_id") or "").lower(),
+                                           str(r.get("device_id") or ""),
+                                           str(r.get("name") or "").lower())]
+    return {"recorders": rows, "summary": payload.get("summary"),
+            "policy": payload.get("policy"), "generated_at": payload.get("generated_at"),
+            "updated_at": snap.get("updated_at"), "ok": snap.get("ok")}

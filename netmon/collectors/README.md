@@ -408,8 +408,9 @@ Both are standalone-runnable (`python -m netmon.collectors.threecx|rconfig`).
 ## Milestone agent (`milestone_agent.py`, `milestone_agent_client.py`) — side by side (spec 33)
 
 Pulls the NetMonMilestoneAgent API on the Milestone management host. **Side by
-side with the Milestone collector:** writes only its own tables, never
-`device_state`, cameras or alerts. Default off (`[milestone_agent] enabled`).
+side with the Milestone collector** for cameras: writes its own tables, never
+camera state. The one exception is spec 35's two recorder dimensions, below.
+Default off (`[milestone_agent] enabled`).
 
 - **Auth / TLS:** bearer token (a sealed `secret` setting), GET only, gzip. The
   agent allow-lists NetMon's address. `ca_file` (PEM of the internal CA root)
@@ -429,6 +430,24 @@ side with the Milestone collector:** writes only its own tables, never
   side-by-side), pruned on every state cycle.
 - **Debug:** `python -m netmon.collectors.milestone_agent --once` peeks (acks
   nothing); `--ack` does a real pull.
+
+### Recorder footage retention (`milestone_retention.py`, spec 35)
+
+At the end of each state cycle, each recording server gets two dimensions,
+`retention` and `storage_headroom`, plus the `milestone_agent.retention`
+snapshot (`GET /api/surveillance/retention`).
+
+- **`retention`** (daily `recorder_retention`): the target is 30 days, or the
+  recorder's configured days if lower. `short` (warn) when the median days held
+  is below target − 1; `critical` below target − 3. The measurement is
+  `unknown` if older than 36 h.
+- **`storage_headroom`** (live tier): `tight` when the size limit is ≥95% used
+  (only when it binds), the disk is under 5% free, or the projection is under
+  33 days. The disk being the limit is not tight on its own.
+- **Cameras short on footage:** listed per recorder only, never alerted.
+  "Reach" adds back the time since the last recording. Cameras added in the
+  last 30 days, or with errors, are skipped.
+- **Thresholds:** all are `milestone_agent.retention_*` settings.
 
 ## iDRAC (`idrac.py`, `idrac_client.py`) — recorder hardware (spec 27)
 
